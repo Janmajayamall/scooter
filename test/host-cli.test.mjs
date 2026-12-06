@@ -392,10 +392,19 @@ test('host validate: history git validation allows read-only subcommands and blo
     ['log', '-n', '5', '--oneline', '--graph', '--decorate', '--all', '--since=2026-11-01', '--until=2026-11-30', '--author=Scooter', '--grep=receipt', '--no-pager'],
     ['log', '--pretty=format:%h %s', '--name-only', '--name-status', '--patch', '--summary', '--numstat', '--color', '--no-color'],
     ['log', '--grep', '/etc/hosts'],
+    ['log', '-SORDER', '-1'],
+    ['log', '-GORDER', '-1'],
+    ['log', '-IORDER', '-1'],
+    ['log', '-GfooCbar', '-1'],
+    ['log', '-L1,1:views/Contacts.csv'],
+    ['log', '-n5', '--oneline'],
     ['show', 'HEAD', '--text', '--no-textconv', '--no-ext-diff'],
     ['diff', 'HEAD~1', 'HEAD', '--', 'views/expenses.csv'],
     ['diff', 'HEAD~1..HEAD', '--', 'views/expenses.csv'],
     ['diff', 'origin/main..HEAD'],
+    ['diff', '-Scat', 'HEAD~1', 'HEAD'],
+    ['diff', '-SCopy', 'HEAD~1', 'HEAD'],
+    ['diff', '-U3', '-p', '-M50%', '-B', 'HEAD~1', 'HEAD'],
     ['status', '--short', '--porcelain'],
     ['cat-file', 'tag', 'before-backfill-20261123T101500123-0001'],
     ['cat-file', '-p', 'HEAD:views/expenses.csv'],
@@ -455,6 +464,21 @@ test('host validate: history git validation allows read-only subcommands and blo
     ['diff', '--textc'],
     ['diff', '-O/etc/hosts', 'HEAD~1', 'HEAD'],
     ['diff', '-pO/etc/hosts', 'HEAD~1', 'HEAD'],
+    ['diff', '-DO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['diff', '-pDO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['diff', '-WO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['diff', '-pSO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['diff', '-DC', 'HEAD~1', 'HEAD'],
+    ['diff', '-C', 'HEAD~1', 'HEAD'],
+    ['show', '-DO/etc/hostname', 'HEAD'],
+    ['show', '-c', 'HEAD'],
+    ['log', '-p', '-DO/etc/hostname', '-1'],
+    ['log', '-pDO/etc/hostname', '-1'],
+    ['log', '-FO/etc/hostname', '-1'],
+    ['log', '-pSO/etc/hostname', '-1'],
+    ['log', '-qc', '-1'],
+    ['shortlog', '-c', 'HEAD'],
+    ['shortlog', '-sc', 'HEAD'],
     ['diff', '/etc/hostname', '/etc/hosts'],
     ['diff', '--', '/etc/hostname', '/etc/hosts'],
     ['diff', 'views/expenses.csv', '/etc/hostname'],
@@ -540,13 +564,53 @@ test('host cli: history blocks read-only bypass family at promise boundary and w
     ['history', 'diff', '--', '/etc/hostname', '/etc/hosts'],
     ['history', 'diff', 'views/../../../../etc/hostname', 'views/../../../../etc/hosts'],
     ['history', 'diff', '--out=/tmp/scooter-never', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-O/etc/hostname', 'HEAD~1', 'HEAD'],
     ['history', 'diff', '-pO/etc/hosts', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-DO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-pDO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-WO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-pSO/etc/hostname', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-DC', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-C', 'HEAD~1', 'HEAD'],
+    ['history', 'show', '-DO/etc/hostname', 'HEAD'],
+    ['history', 'show', '-c', 'HEAD'],
+    ['history', 'show', '-C', 'HEAD'],
     ['history', 'log', '--out=/tmp/scooter-never', '-1'],
+    ['history', 'log', '-c', 'core.pager=sh', '-1'],
+    ['history', 'log', '-p', '-DO/etc/hostname', '-1'],
+    ['history', 'log', '-pDO/etc/hostname', '-1'],
+    ['history', 'log', '-FO/etc/hostname', '-1'],
+    ['history', 'log', '-pSO/etc/hostname', '-1'],
+    ['history', 'log', '-qc', '-1'],
+    ['history', 'shortlog', '-c', 'HEAD'],
+    ['history', 'shortlog', '-sc', 'HEAD'],
   ]) {
     clearCalls()
     const res = await runCli(bad)
     assert.equal(res.code, 2, `expected exit 2 for ${JSON.stringify(bad)}, got ${res.code}: ${res.err}`)
     assert.equal(calls().length, 0, `must not invoke docker for ${JSON.stringify(bad)}`)
+  }
+
+  // 1b. Promise boundary positive cases: legitimate inline-text short flags (`-S`, `-G`, `-I`, `-L`)
+  // containing `O`/`c`/`C` and ordinary read-only flags still pass through `main()` and invoke docker.
+  for (const good of [
+    ['history', 'log', '-SORDER', '-1'],
+    ['history', 'log', '-GORDER', '-1'],
+    ['history', 'log', '-IORDER', '-1'],
+    ['history', 'log', '-GfooCbar', '-1'],
+    ['history', 'log', '-L1,1:views/Contacts.csv'],
+    ['history', 'log', '-n5', '--oneline', '--format=%h %s', '--color=always'],
+    ['history', 'diff', '-Scat', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-SCopy', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-U3', '-p', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-u', '-M', '-M50%', '-B', 'HEAD~1', 'HEAD'],
+    ['history', 'show', '--text', '--stat', 'HEAD'],
+  ]) {
+    clearCalls()
+    const res = await runCli(good)
+    assert.equal(res.code, 0, `expected exit 0 for ${JSON.stringify(good)}, got ${res.code}: ${res.err}`)
+    assert.equal(calls().length, 1, `expected docker invocation for ${JSON.stringify(good)}`)
+    assert.deepEqual(calls()[0].args.slice(-good.length + 1), good.slice(1))
   }
 
   // 2. Legitimate read-only invocations work against real git on a repository with a before-backfill tag.
@@ -571,7 +635,13 @@ test('host cli: history blocks read-only bypass family at promise boundary and w
     [['cat-file', '-p', 'HEAD:views/expenses.csv'], /2026-11-10,200/],
     [['diff', 'HEAD~1', 'HEAD', '--', 'views/expenses.csv'], /\+2026-11-10,200/],
     [['diff', 'HEAD~1..HEAD', '--', 'views/expenses.csv'], /\+2026-11-10,200/],
+    [['diff', '-U3', '-p', 'HEAD~1', 'HEAD'], /\+2026-11-10,200/],
+    [['diff', '-S200', 'HEAD~1', 'HEAD'], /\+2026-11-10,200/],
     [['log', '-n', '2', '--oneline'], /second/],
+    [['log', '-S200', '-1'], /second/],
+    [['log', '-G200', '-1'], /second/],
+    [['log', '-IORDER', '-1'], /second/],
+    [['log', '-L1,1:views/expenses.csv', '-1'], /date,amount/],
     [['status', '--short'], /^$/],
   ]) {
     const validated = validateHistoryGitArgs(args)

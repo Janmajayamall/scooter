@@ -251,8 +251,10 @@ const FORBIDDEN_GIT_LONG_FLAGS = [
 // (such as `-O<orderfile>` in `diff`/`log`/`show`).
 const FORBIDDEN_GIT_SHORT_FLAGS = ['-c', '-C', '-O']
 
-// Boolean diff/log short flags that git lets callers cluster before `-O`/`-c`/`-C` (e.g. `-pO/etc/hosts`).
-const CLUSTERED_FORBIDDEN_SHORT = /^-[puRzabwqsmtrW]+[OcC]/
+// Short flags on `diff`/`log`/`show`/`shortlog` whose remainder of the token is arbitrary inline
+// text (pickaxe string/regex, ignore-lines regex, or line-range spec), verified against git 2.43.0
+// to consume the rest of the token as their argument and never chain into `-O`/`-c`/`-C`.
+const INLINE_TEXT_GIT_SHORT_FLAGS = /^-[SGIL]/
 
 // Strict allowlist of pure read-only listing flags on `git tag`.
 const TAG_BOOL_FLAGS = new Set([
@@ -341,7 +343,11 @@ function matchesForbiddenGitFlag(arg, sub) {
     for (const flag of FORBIDDEN_GIT_SHORT_FLAGS) {
       if (arg === flag || arg.startsWith(flag)) return flag
     }
-    if ((sub === 'diff' || sub === 'log' || sub === 'show' || sub === 'shortlog') && CLUSTERED_FORBIDDEN_SHORT.test(arg)) {
+    if (
+      (sub === 'diff' || sub === 'log' || sub === 'show' || sub === 'shortlog') &&
+      !INLINE_TEXT_GIT_SHORT_FLAGS.test(arg) &&
+      /[OcC]/.test(arg.slice(1))
+    ) {
       return arg
     }
     return null
@@ -370,8 +376,9 @@ function isOutsideRepoPath(arg) {
 
 // Validates git arguments for `scooter history`.
 // Enforces a strict read-only subcommand allowlist, blocks config/exec/output/file-read/escape
-// flags (including `parseopt` prefix abbreviations) across all subcommands, enforces strict
-// read-only flag allowlists on `tag` (with forced `--list`) and `cat-file`, and rejects
+// flags (including `parseopt` prefix abbreviations across all subcommands and any short flag
+// containing `O`/`c`/`C` on `diff`/`log`/`show`/`shortlog` outside `-S`/`-G`/`-I`/`-L`), enforces
+// strict read-only flag allowlists on `tag` (with forced `--list`) and `cat-file`, and rejects
 // out-of-repo paths so `git diff` cannot implicitly activate `--no-index`.
 export function validateHistoryGitArgs(args) {
   if (!Array.isArray(args) || args.length === 0) return ['log', '--stat']
