@@ -686,7 +686,7 @@ function systemPromptOf(request) {
   return typeof system === 'string' ? system : system.map(part => part.text ?? '').join('\n')
 }
 
-test("sandbox: the agent's instructions of config/ through the real sandbox: pi is given the prompt, the runner's skill and the five skills, reads two, finds show, send, mark and the zone rules that ship with the runner, reads the line its prompt gives the number of with show, files it, says so with send and marks it with mark", options, async t => {
+test("sandbox: the agent's instructions of config/ through the real sandbox: pi is given the prompt, the runner's skill and the six skills, reads two, finds show, send, mark and the zone rules that ship with the runner, reads the line its prompt gives the number of with show, files it, says so with send and marks it with mark", options, async t => {
   const prepared = prepare(t)
   const { paths, settings, log } = prepared
   // The repository's own config folder, as `setup` copies it and Docker mounts it.
@@ -695,7 +695,7 @@ test("sandbox: the agent's instructions of config/ through the real sandbox: pi 
   fs.rmSync(paths.agents, { recursive: true })
 
   const skills = path.join(paths.agentRunConfig('lifelog'), 'skills')
-  const header = 'date,time,merchant,description,amount,currency,category,payment,split,note,source'
+  const header = 'date,time,merchant,description,breakdown,amount,currency,category,payment,split,note,evidence,source'
   const runnerSkillCopy = path.join(paths.agentRunSkills('lifelog'), 'scooter', 'SKILL.md')
   const model = createFakeModel([
     { tool: 'read', args: { path: runnerSkillCopy } },
@@ -704,7 +704,7 @@ test("sandbox: the agent's instructions of config/ through the real sandbox: pi 
     { tool: 'bash', args: { command: 'node -p process.versions.tz; printenv ICU_TIMEZONE_FILES_DIR' } },
     // The line whose number the prompt gave, read as lifelog's prompt says.
     { tool: 'bash', args: { command: 'show 1' } },
-    { tool: 'write', args: { path: 'views/expenses.csv', content: `${header}\n2026-11-09,21:20,Blue Tokai,coffee,150,INR,Food & drink,,,,#1\n` } },
+    { tool: 'write', args: { path: 'views/expenses.csv', content: `${header}\n2026-11-09,21:20,Blue Tokai,coffee,,150,INR,Food & drink,,,,,#1\n` } },
     { tool: 'bash', args: { command: "send <<'END'\nFiled the coffee at Blue Tokai: ₹150, \"Food & drink\".\nEND\nmark done 1" } },
     { text: 'Filed it.' },
   ])
@@ -723,7 +723,7 @@ test("sandbox: the agent's instructions of config/ through the real sandbox: pi 
   assert.deepEqual(outcome, { ok: true, cause: null })
 
   // The system prompt: pi's own, with the agent's prompt appended, as the config folder has it,
-  // and pi's list of the skills: the runner's, at its copy in run/skills/, then the five, each at
+  // and pi's list of the skills: the runner's, at its copy in run/skills/, then the six, each at
   // its copy in run/config/, with the description its SKILL.md gives. No memory: the agent reads
   // its own.
   const [first, second, third, fourth, fifth, sixth, , eighth] = model.modelRequests
@@ -734,7 +734,7 @@ test("sandbox: the agent's instructions of config/ through the real sandbox: pi 
   const runnerSkill = new URL('../src/runner/vm/skills/scooter/SKILL.md', import.meta.url)
   assert.deepEqual(offered.map(([, name, , location]) => [name, location]), [
     ['scooter', path.join(paths.agentRunSkills('lifelog'), 'scooter', 'SKILL.md')],
-    ...['expenses', 'runs', 'meals', 'travel', 'people'].map(name => [name, `${skills}/${name}/SKILL.md`]),
+    ...['expenses', 'runs', 'meals', 'flights', 'stays', 'people'].map(name => [name, `${skills}/${name}/SKILL.md`]),
   ])
   for (const [, name, description] of offered) {
     const file = name === 'scooter' ? runnerSkill : new URL(`../config/skills/${name}/SKILL.md`, import.meta.url)

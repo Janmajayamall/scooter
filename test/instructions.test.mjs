@@ -1,5 +1,5 @@
 // The agent's instructions (`docs/architecture/agent.md`; the plan's milestone 11): the default
-// config in `config/`, its prompt and its five skills, read against the documents themselves; and
+// config in `config/`, its prompt and its six skills, read against the documents themselves; and
 // the skill that ships with the runner, read against the line format (`line.mjs`), what `show`,
 // `send` and `mark` print, and what the runner makes of what they leave (`report.mjs`).
 //
@@ -31,6 +31,10 @@ import { makeTestDir } from './support/tmp.mjs'
 const REPO = path.resolve(import.meta.dirname, '..')
 const CONFIG = path.join(REPO, 'config')
 const AGENT = fs.readFileSync(path.join(REPO, 'docs', 'architecture', 'agent.md'), 'utf8')
+const ARCHITECTURE = fs.readFileSync(path.join(REPO, 'docs', 'ARCHITECTURE.md'), 'utf8')
+const RUN_DOC = fs.readFileSync(path.join(REPO, 'docs', 'architecture', 'run.md'), 'utf8')
+const CONFIG_DOC = fs.readFileSync(path.join(REPO, 'docs', 'architecture', 'configuration.md'), 'utf8')
+const README = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8')
 const DATASTORE = fs.readFileSync(path.join(REPO, 'docs', 'architecture', 'datastore.md'), 'utf8')
 const RUNNER_SKILL_FILE = fs.readFileSync(path.join(REPO, 'src', 'runner', 'vm', 'skills', RUNNER_SKILL, 'SKILL.md'), 'utf8')
 const read = (...parts) => fs.readFileSync(path.join(CONFIG, ...parts), 'utf8')
@@ -132,10 +136,18 @@ test('instructions: each CSV header is the one the agent\'s document gives, and 
   for (const { name, view, header } of designSkills()) {
     assert.ok(view.endsWith('.csv'), view)
     const text = read('skills', name, 'SKILL.md')
-    // The header is the one CSV block of the skill, and its every column is described.
+    // The header is the one CSV block of the skill, and `## The columns` describes every column of
+    // the header in the same order, with no missing and no extra/stale columns.
     const blocks = fencedBlocks(text).filter(block => block.info === 'csv')
     assert.deepEqual(blocks.map(block => block.body), [`${header}\n`], name)
-    for (const column of header.split(',')) assert.match(text, new RegExp(`^- (\`[a-z_]+\`, )*\`${column}\`[,:]`, 'm'), `${name}: ${column}`)
+    const columnsSection = designSection('## The columns', text)
+    const bulletLines = linesOf(columnsSection).filter(text => text.startsWith('- '))
+    const described = bulletLines.flatMap(text => {
+      const lead = /^- ((?:`[a-z_]+`, )*`[a-z_]+`):/.exec(text)
+      assert.ok(lead, `${name}: unexpected column bullet: ${text}`)
+      return [...lead[1].matchAll(/`([a-z_]+)`/g)].map(match => match[1])
+    })
+    assert.deepEqual(described, header.split(','), name)
   }
 
   const categories = /Categories: ([^;]+); add new ones only when the owner asks/.exec(designSkills().find(skill => skill.name === 'expenses').contents)[1].replace(/\.$/, '').split(', ')
@@ -145,7 +157,145 @@ test('instructions: each CSV header is the one the agent\'s document gives, and 
   assert.deepEqual([...listed.matchAll(/`([^`]+)`/g)].map(match => match[1]), categories)
 })
 
-test("instructions: pi appends the agent's prompt to its system prompt, as the config folder has it, with the runner's skill and the five skills copied for pi", t => {
+test('instructions: updated views keep existing columns, and views with evidence link datastore paths without copying', () => {
+  const byName = new Map(designSkills().map(skill => [skill.name, skill.header.split(',')]))
+  // No existing column is dropped silently (`person` was renamed to `people` in `people.csv`).
+  const preserved = {
+    expenses: ['date', 'time', 'merchant', 'description', 'breakdown', 'amount', 'currency', 'category', 'payment', 'split', 'note', 'evidence', 'source'],
+    runs: ['date', 'time', 'end_time', 'activity', 'place', 'distance_km', 'duration', 'pace_per_km', 'avg_hr', 'elevation_m', 'note', 'source'],
+    meals: ['date', 'time', 'meal', 'description', 'est_kcal', 'place', 'note', 'evidence', 'source'],
+    flights: ['date', 'depart_time', 'arrive_date', 'arrive_time', 'from', 'to', 'airline', 'flight_number', 'seat', 'cabin', 'booking_ref', 'note', 'evidence', 'source'],
+    stays: ['check_in', 'check_in_time', 'check_out', 'check_out_time', 'nights', 'name', 'type', 'location', 'booking_ref', 'note', 'evidence', 'source'],
+    people: ['date', 'start', 'end', 'minutes', 'people', 'topic', 'note', 'source'],
+  }
+  assert.deepEqual([...byName.keys()], Object.keys(preserved))
+  for (const [name, expected] of Object.entries(preserved)) {
+    assert.deepEqual(byName.get(name), expected, name)
+  }
+
+  // Shared evidence rule in lifelog.md and docs/architecture/agent.md.
+  const prompt = read('prompts', 'lifelog.md')
+  for (const phrase of [
+    'datastore/YYYY/MM/DD/<file>',
+    'Separate multiple files with spaces',
+    '`.eml`',
+    'Never copy attachment files out of `datastore/` into `views/` or anywhere in your folder',
+    'Leave `evidence` empty when no file is available',
+  ]) {
+    assert.ok(prompt.includes(phrase), `lifelog.md missing evidence rule: ${phrase}`)
+  }
+  for (const phrase of ['datastore/YYYY/MM/DD/<file>', 'space-separated', '`.eml`', 'never copied out of `datastore/`']) {
+    assert.ok(AGENT.includes(phrase), `agent.md missing evidence rule: ${phrase}`)
+  }
+
+  // Every skill with an `evidence` column links datastore-relative paths and forbids copying.
+  for (const { name, header } of designSkills()) {
+    const text = read('skills', name, 'SKILL.md')
+    const hasEvidence = header.split(',').includes('evidence')
+    if (hasEvidence) {
+      assert.match(text, /^- `evidence`: .*datastore-relative path\(s\)/m, name)
+      assert.match(text, /Never copy files out of `datastore\/`/m, name)
+    } else {
+      assert.doesNotMatch(text, /^- `evidence`:/m, name)
+    }
+    // No skill or prompt tells the agent to copy datastore files into views/ or an evidence/ folder.
+    assert.doesNotMatch(text, /\bcopy\b[^.\n]*(?:into|to)\s+`?(?:views\/|evidence\/)/i, name)
+  }
+  assert.doesNotMatch(prompt, /(?<!never )\bcopy\b[^.\n]*(?:into|to)\s+`?(?:views\/|evidence\/)/i)
+})
+
+test("instructions: required-ask rules follow lifelog's never-wait rule and defer to backfills without memory", () => {
+  const prompt = read('prompts', 'lifelog.md')
+  for (const phrase of [
+    'Never wait for an answer.',
+    'memory/needs-review.md',
+    'send --reply-to',
+    'mark the message done',
+    'overriding any skill\'s rule to ask or update `memory/needs-review.md`',
+  ]) {
+    assert.ok(prompt.includes(phrase), `lifelog.md missing: ${phrase}`)
+  }
+
+  for (const name of ['people', 'runs', 'meals']) {
+    const text = read('skills', name, 'SKILL.md')
+    assert.match(text, /never-wait rule/i, name)
+    assert.match(text, /❓/, name)
+    assert.match(text, /`memory\/needs-review\.md`/, name)
+    assert.match(text, /`send --reply-to`/, name)
+    assert.match(text, /mark the message done/, name)
+    assert.match(text, /backfill run that may not change `memory\/`.*ask nothing/i, name)
+  }
+
+  // Skill-specific required vs optional ask rules.
+  const people = read('skills', 'people', 'SKILL.md')
+  assert.match(people, /One row per chat or interaction/i)
+  assert.match(people, /uniquely matches a full name already in `views\/people\.csv`/)
+  assert.match(people, /Do not ask for `topic` or `note`/)
+  assert.doesNotMatch(people, /(?<!not )one row per person/i)
+
+  const runs = read('skills', 'runs', 'SKILL.md')
+  assert.match(runs, /Skip asking for `distance_km` for non-distance workouts/)
+
+  const meals = read('skills', 'meals', 'SKILL.md')
+  assert.match(meals, /For every entry in `views\/meals\.csv`/)
+  assert.match(meals, /photo sent at the table still infers `time`/)
+})
+
+test('instructions: every doc and README lists the default skills and views, with nothing left of removed skills', () => {
+  const sortedSkills = [...SKILLS].sort()
+  // config/skills/travel must be gone completely (not even an empty folder).
+  assert.equal(fs.existsSync(path.join(CONFIG, 'skills', 'travel')), false)
+
+  // No config file or agent design doc still references the removed travel view/skill.
+  const configFiles = [
+    ['agents.yaml', read('agents.yaml')],
+    ['prompts/lifelog.md', read('prompts', 'lifelog.md')],
+    ['docs/architecture/agent.md', AGENT],
+    ...SKILLS.map(name => [`skills/${name}/SKILL.md`, read('skills', name, 'SKILL.md')]),
+  ]
+  for (const [label, text] of configFiles) {
+    assert.doesNotMatch(text, /\btravel\.csv\b|skills\/travel|\(skill: travel\)|person,topic/i, label)
+  }
+
+  // Cross-view example in lifelog.md and agent.md names flights and stays, not travel.
+  const crossView = 'a restaurant bill is an expense and a meal, and a flight ticket or hotel booking is an expense and a flight or stay.'
+  assert.ok(read('prompts', 'lifelog.md').includes(crossView))
+  assert.ok(AGENT.includes(crossView))
+
+  // docs/architecture/agent.md ## Files lists every skill's SKILL.md and no others.
+  const agentDocSkills = [...designSection('## Files', AGENT).matchAll(/`config\/skills\/([a-z-]+)\/SKILL\.md`/g)].map(match => match[1])
+  assert.deepEqual(agentDocSkills, sortedSkills)
+
+  // docs/ARCHITECTURE.md ## The map lists every skill's SKILL.md and no others.
+  const mapSkills = [...designSection('## The map', ARCHITECTURE).matchAll(/`config\/skills\/([a-z-]+)\/SKILL\.md`/g)].map(match => match[1])
+  assert.deepEqual(mapSkills, sortedSkills)
+
+  // docs/architecture/run.md ## The agent's folder table lists every default view CSV.
+  const runFolder = designSection("## The agent's folder", RUN_DOC)
+  const runWritesRow = linesOf(runFolder).find(line => line.startsWith('| what `writes` names in it |'))
+  assert.ok(runWritesRow)
+  const runViews = [...runWritesRow.matchAll(/`([a-z-]+\.csv)`/g)].map(match => match[1])
+  assert.deepEqual(runViews, SKILLS.map(name => `${name}.csv`))
+
+  // docs/architecture/configuration.md names the six skills.
+  const configAgents = designSection('## agents.yaml', CONFIG_DOC)
+  assert.ok(configAgents.includes('six skills'))
+  assert.doesNotMatch(configAgents, /\bfive skills\b/i)
+
+  // README.md lists all six views in Daily use and all six skills in Backfills' lifelog-try.yaml.
+  const dailyUse = designSection('## Daily use', README)
+  const dailyViewsLine = linesOf(dailyUse).find(line => line.startsWith('**The views**'))
+  assert.ok(dailyViewsLine)
+  const dailyViews = [...dailyViewsLine.matchAll(/`(?:views\/)?([a-z-]+\.csv)`/g)].map(match => match[1])
+  assert.deepEqual(dailyViews, SKILLS.map(name => `${name}.csv`))
+
+  const trySection = designSection('### Trying a prompt with an agent of its own', README)
+  const trySkillsLine = linesOf(trySection).find(line => line.trimStart().startsWith('skills:'))
+  assert.ok(trySkillsLine)
+  assert.equal(trySkillsLine.trim(), `skills: [${SKILLS.map(name => `skills/${name}`).join(', ')}]`)
+})
+
+test("instructions: pi appends the agent's prompt to its system prompt, as the config folder has it, with the runner's skill and the six skills copied for pi", t => {
   const root = makeTestDir(t)
   const paths = makePaths({ dataDir: path.join(root, 'data'), configDir: CONFIG })
   const [agent] = loadConfig({ paths, settings: SETTINGS }).agents

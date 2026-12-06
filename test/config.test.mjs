@@ -434,7 +434,7 @@ test('config: no prompt or skill lies inside another skill\'s folder, where thei
   fs.mkdirSync(path.join(configDir, 'skills', 'expenses-old'))
   fs.writeFileSync(path.join(configDir, 'skills', 'expenses-old', 'SKILL.md'), '---\nname: expenses-old\ndescription: Old expenses.\n---\n')
   const { agents } = parseConfig(base.replace('- skills/runs', '- skills/expenses-old'), { configDir })
-  assert.deepEqual(agents[0].skills.map(skill => skill.name), ['expenses', 'expenses-old', 'meals', 'travel', 'people'])
+  assert.deepEqual(agents[0].skills.map(skill => skill.name), ['expenses', 'expenses-old', 'meals', 'flights', 'stays', 'people'])
 })
 
 test("config: no skill of the agent's has the name of the runner's own, which every run is given", t => {
@@ -628,12 +628,12 @@ test('config: an agent given in a file is one agent of the same format, named as
     'try.yaml, line 3: agents.lifelog is the name of an agent of agents.yaml: an agent given in a file needs a name of its own, and runs in a folder of its own',
   ])
   assert.deepEqual(faultsOf(own.replace('writes: [agents/lifelog-try/views/]', 'writes: [agents/lifelog-try/views/, agents/lifelog/views/books.csv]')), [
-    "try.yaml, line 15: agents.lifelog-try.writes[1] is agents/lifelog/views/books.csv, which isn't in agents/lifelog-try/: an agent given in a file writes only in its own folder",
+    "try.yaml, line 16: agents.lifelog-try.writes[1] is agents/lifelog/views/books.csv, which isn't in agents/lifelog-try/: an agent given in a file writes only in its own folder",
   ])
-  assert.deepEqual(faultsOf(own.replace('sends: []', 'sends: [whatsapp]')), ['try.yaml, line 16: agents.lifelog-try.sends must be []: an agent given in a file sends nothing'])
+  assert.deepEqual(faultsOf(own.replace('sends: []', 'sends: [whatsapp]')), ['try.yaml, line 17: agents.lifelog-try.sends must be []: an agent given in a file sends nothing'])
   const scheduledOnly = own.replace(/      - on: new-messages[\s\S]*?(?=      - at:)/, '')
   assert.deepEqual(faultsOf(scheduledOnly), [
-    "try.yaml, line 25: agents.lifelog-try.run must have a trigger on: new-messages: its prompt is what the job's runs are given, and its channels say which lines are their work",
+    "try.yaml, line 26: agents.lifelog-try.run must have a trigger on: new-messages: its prompt is what the job's runs are given, and its channels say which lines are their work",
   ])
   // Faults of the format are faults too, named in the file.
   assert.match(faultsOf(own.replace('reply_mode: quiet', 'reply_mode: chatty'))[0], /^try\.yaml, line \d+: agents\.lifelog-try\.reply_mode must be quiet or confirm$/)

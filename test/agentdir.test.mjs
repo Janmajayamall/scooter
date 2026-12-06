@@ -173,7 +173,7 @@ test('run folder: a fresh copy of the prompt and skills, the runner\'s own skill
   const run = path.join(dir, 'run')
   assert.deepEqual(result, {
     promptFile: path.join(run, 'config', 'prompts', 'lifelog.md'),
-    skillDirs: [path.join(run, 'skills', 'scooter'), ...['expenses', 'runs', 'meals', 'travel', 'people'].map(name => path.join(run, 'config', 'skills', name))],
+    skillDirs: [path.join(run, 'skills', 'scooter'), ...['expenses', 'runs', 'meals', 'flights', 'stays', 'people'].map(name => path.join(run, 'config', 'skills', name))],
     sessionDir: path.join(run, 'session'),
     sessionFile: path.join(run, 'session', 'lifelog-2026-11-09.jsonl'),
   })
@@ -210,7 +210,7 @@ test('run folder: a fresh copy of the prompt and skills, the runner\'s own skill
   assert.equal(modeOf(path.join(run, 'index.txt')), 0o600)
 
   // A new day's session: nothing to copy. A job given --skills gets those alone, with the runner's.
-  const other = prepareRun({ paths, index: NO_LINES, agent: agent(), sessionId: 'lifelog-2026-11-10', skills: agent().skills.slice(4) })
+  const other = prepareRun({ paths, index: NO_LINES, agent: agent(), sessionId: 'lifelog-2026-11-10', skills: agent().skills.slice(-1) })
   assert.equal(other.sessionFile, null)
   assert.deepEqual(fs.readdirSync(path.join(run, 'session')), [])
   assert.deepEqual(fs.readdirSync(path.join(run, 'config', 'skills')), ['people'])

@@ -119,7 +119,7 @@ test('run: the sandbox gets pi\'s command, what the VM sees and may change with 
     path.join(run, 'config', 'prompts', 'lifelog.md'),
     '--skill',
     path.join(run, 'skills', 'scooter'),
-    ...['expenses', 'runs', 'meals', 'travel', 'people'].flatMap(skill => ['--skill', path.join(run, 'config', 'skills', skill)]),
+    ...['expenses', 'runs', 'meals', 'flights', 'stays', 'people'].flatMap(skill => ['--skill', path.join(run, 'config', 'skills', skill)]),
     '--',
   ])
   // The prompt, the last argument, after `--`: the trigger's, filled in.
@@ -153,7 +153,7 @@ test('run: the sandbox gets pi\'s command, what the VM sees and may change with 
   assert.equal(seen.sessionsVisible, false)
   assert.deepEqual(seen.sessionFiles, [])
   assert.equal(seen.systemPrompt, 'You are lifelog.\n')
-  assert.deepEqual(seen.skills, [true, true, true, true, true, true])
+  assert.deepEqual(seen.skills, [true, true, true, true, true, true, true])
   assert.equal(seen.cwd, agent)
   assert.deepEqual(seen.env, env)
 })

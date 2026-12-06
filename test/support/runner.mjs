@@ -76,7 +76,7 @@ export const line = {
 }
 
 // The skills of the default config.
-export const SKILLS = ['expenses', 'runs', 'meals', 'travel', 'people']
+export const SKILLS = ['expenses', 'runs', 'meals', 'flights', 'stays', 'people']
 
 // The prompt of the example's trigger for new messages, as `agents.yaml` gives it.
 export const NEW_MESSAGES_PROMPT = `Now: $now$ ($user.timezone$). Home currency: $user.currency$. Reply mode: $reply_mode$. Internet: $internet$.
@@ -102,7 +102,8 @@ export function exampleYaml() {
       - skills/expenses
       - skills/runs
       - skills/meals
-      - skills/travel
+      - skills/flights
+      - skills/stays
       - skills/people
     # What the agent's VM sees, and what it may change: paths relative to the data folder, a
     # folder ending in /. reads is optional, and is this when left out.
