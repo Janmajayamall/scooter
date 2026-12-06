@@ -13,46 +13,45 @@ This document covers the format of each and how it is checked. What a setting or
 ## Files
 
 - `src/cli.mjs`: the one entry point, `scooter <command>`: each CLI command, its side, and its exit codes.
-- `src/common/settings.mjs`: the env files, read and checked for one side: `loadSettings`, `parseEnvFile` and `loadFolders`.
+- `src/common/settings.mjs`: the env files, read and checked for one side: `envDirOf`, `loadSettings`, `parseEnvFile` and `loadFolders`.
 - `src/common/limits.mjs`: the tuning constants, and `overrideLimits`, for the tests.
 - `src/runner/config.mjs`: `agents.yaml`, read and checked, with each skill's `SKILL.md`: `loadConfig`, `parseConfig` and `skillFileProblem`.
-- `config/agents.yaml`: the default `agents.yaml`, which `setup` copies and Docker mounts.
-- `bridge.env.example`: every variable of the bridge, explained, from which `setup` writes `bridge.env`.
-- `runner.env.example`: every variable of the runner, explained, from which `setup` writes `runner.env`.
+- `config/agents.yaml`: the default `agents.yaml`, which Docker mounts read-only.
+- `bridge.env.example`: every variable of the bridge, explained, copied to `bridge.env` beside `compose.yaml`.
+- `runner.env.example`: every variable of the runner, explained, copied to `runner.env` beside `compose.yaml`.
 
 ## The CLI
 
-`src/cli.mjs` is the one entry point. Each CLI command belongs to one side and loads only that side: its settings, from its own env file, and its code, which is imported only when the CLI command runs. So the bridge's CLI commands never hold the runner's key, and the runner's never hold the bridge's secrets: the other side's env file is never opened. The two that root runs on the machine itself load neither side's settings here, and read only what they need.
+`src/cli.mjs` is the one entry point. Each CLI command belongs to one side and loads only that side: its settings, from its own env file, and its code, which is imported only when the CLI command runs. So the bridge's CLI commands never hold the runner's key, and the runner's never hold the bridge's secrets: the other side's env file is never opened. `build-image` loads neither side's settings here, and reads only `DATA_DIR` and `CONFIG_DIR`.
 
 | CLI command | Side | Described in |
 |---|---|---|
 | `bridge` | bridge | [Starting up](bridge.md#starting-up) |
 | `runner` | runner | [Starting up](runner.md#starting-up) |
-| `setup [--no-services]` | the host, as root | [setup](install.md#setup) |
 | `doctor` | runner | [doctor](install.md#doctor) |
-| `build-image` | the host, as root; in Docker, a container of its own | [build-image](sandbox.md#build-image), [The build-image container](install.md#the-build-image-container) |
+| `build-image` | `build-image` container (`docker compose run --rm build-image`) | [build-image](sandbox.md#build-image), [The build-image container](install.md#the-build-image-container) |
 | `pair [--phone +91…]` | bridge | [Pairing](whatsapp.md#pairing) |
 | `email-check` | bridge | [email-check](email.md#email-check) |
 | `status` | bridge | [scooter status](bridge.md#scooter-status) |
 | `backup-init`, `snapshots`, `check`, `restore [snapshot] [--force]` | bridge; `restore` into the data folder with both services stopped | [The CLI commands](backups.md#the-cli-commands), [Restore](backups.md#restore) |
 | `backfill <agent> [flags]`, `backfill --agent-file <file> [--from …]` | runner, with its service running or not | [The command](backfill.md#the-command) |
 
-- **Who runs one.** Natively, a CLI command runs as its side's service user, the bridge's as root and the runner's as `scooter-runner`, and `setup` and `build-image` run as root. In Docker it runs in a one-off container of its service, `docker compose run --rm <service> <command>`, which is that user too, and `build-image` in a container of its own. The README shows how, for each ([Install natively](../../README.md#install-natively), [Install with Docker](../../README.md#install-with-docker)). `doctor` and `backfill` run as the runner's user only, where `scooter-runner` is a user of the machine: the CLI asks who runs them first, before the settings are read, and refuses another user with a 2 and the command to run; without that user, as in development, they run as whoever runs them ([doctor](install.md#doctor), [The command](backfill.md#the-command)). *Why first:* another user may be unable to read the side's env file, and would be told that, and not how to run the CLI command.
+- **Who runs one.** Each CLI command runs in a one-off container of its service, `docker compose run --rm <service> <command>`, as that service's user (`bridge` as root, `runner` as `scooter-runner`), and `build-image` in its own container (`docker compose run --rm build-image`). The README shows how for each ([Install with Docker](../../README.md#install-with-docker)). `doctor` and `backfill` run as the runner's user only, where `scooter-runner` is a user of the machine: the CLI asks who runs them first, before the settings are read, and refuses another user with a 2 and the command to run; without that user, as in development, they run as whoever runs them ([doctor](install.md#doctor), [The command](backfill.md#the-command)). *Why first:* another user gets the command to run rather than a settings error first.
 - **Exit codes:** 0 when the CLI command did its work; 1 when it failed; 2 when it couldn't start because of how it was called or how Scooter is configured. A fault in the side's settings is a 2, printed before the CLI command's code is loaded, but for the code that says who may run `doctor` and `backfill`, which comes first ([The env files](#the-env-files)); so are no CLI command and an unknown one, each with the list of CLI commands on stderr. What else is a 2 is in each one's document.
 - **`scooter help`**, or `--help` or `-h`, prints every CLI command, with its arguments, what it does and where it runs, and exits with 0. The image runs it when it is given no CLI command ([The image](install.md#the-image)).
 
 ## The env files
 
-Each service reads its own env file, as [Secrets](../ARCHITECTURE.md#secrets) says, and looks for it in `/etc/scooter`, or in the folder that `SCOOTER_ENV_DIR` names, which is read from the environment alone. Where each install keeps them is in [setup](install.md#setup) and [compose.yaml](install.md#composeyaml).
+Each service gets its settings from its own env file beside `compose.yaml` (`bridge.env` or `runner.env`), which Compose passes into the container's environment (`env_file:`, [compose.yaml](install.md#composeyaml)), as [Secrets](../ARCHITECTURE.md#secrets) says. In development and tests, setting `SCOOTER_ENV_DIR` tells the loader to read `<side>.env` from that folder instead; when `SCOOTER_ENV_DIR` is unset, empty, or only spaces (`envDirOf`), as in Docker, settings come from the environment alone without opening any env file. Pointing `SCOOTER_ENV_DIR` at a non-directory (such as a regular file) fails with `ENOTDIR`.
 
-- **A variable in the environment wins over the file.** A file that isn't there is no fault, and the environment alone is then enough, as in Docker, where Compose hands each service its file's values as its environment.
+- **A variable in the environment wins over the file.** A missing file or unset `SCOOTER_ENV_DIR` is no fault, and the environment alone is then enough, as in Docker, where Compose hands each service its file's values as its environment.
 - **An empty value means the variable isn't set:** empty, or only spaces, takes the default, and for a required variable is the same as leaving it out. A variable set but empty in the environment still wins over the file. *Why:* Compose passes `KEY=` on as an empty variable, and the example files have such lines.
 - **Loading** returns the checked values and never changes the environment, so a program a service starts gets only what it is handed ([Running programs](shared-code.md#running-programs)).
 - **Every fault is reported at once,** each naming its variable, and the file and its line when the fault is in the file. No message repeats a value, because a value may be a secret.
-- **A variable in a file that isn't one of its service's** is a fault that names it, and says which file it belongs in when it is the other service's. Unknown variables in the environment itself are ignored, as they have to be. *Why:* a misspelled name would otherwise be ignored without a word: `EMAIL_IMAP_HOTS` would leave email off. And the runner's key in `bridge.env` would sit where the bridge can read it. *Cost:* the env files hold Scooter's settings and nothing else. Under Compose there is no file to read, only the environment, so this check does nothing there.
+- **A variable in a file that isn't one of its service's** is a fault that names it, and says which file it belongs in when it is the other service's. Unknown variables in the environment itself are ignored, as they have to be. *Why:* a misspelled name would otherwise be ignored without a word: `EMAIL_IMAP_HOTS` would leave email off. And the runner's key in `bridge.env` would sit where the bridge can read it. *Cost:* the env files hold Scooter's settings and nothing else. Inside a container under Compose there is no file to read, only the environment, so this check runs only when `parseEnvFile` or `SCOOTER_ENV_DIR` reads the file directly.
 - **The examples**, `bridge.env.example` and `runner.env.example`, explain every variable of their service, each default given as a comment, `# NAME=default`, and say that a value holding `$` goes in single quotes. `test/settings.test.mjs` holds them to the loader: every variable explained, in its format, with the loader's defaults.
 
-**The format** is the part that Scooter's loader, systemd's `EnvironmentFile` and Compose's `env_file` all read the same way. Every other line is a fault that names the file, the line, and the variable when the line names one:
+**The format** is the strict subset that Scooter's loader and Compose's `env_file` both read the same way. Every other line is a fault that names the file, the line, and the variable when the line names one:
 
 - a comment is a line of its own, starting with `#`, indented or not; blank lines are passed over;
 - a setting is `NAME=value`: a name of letters, digits and `_`, not starting with a digit, with nothing before it and no space before the `=`;
@@ -60,14 +59,14 @@ Each service reads its own env file, as [Secrets](../ARCHITECTURE.md#secrets) sa
 - a quoted value is inside single quotes, the first right after the `=`, on one line, and is taken exactly as written, so a value can't contain a single quote at all;
 - a name may be set once.
 
-*Why:* a line the three read differently would give the service one value under systemd and another under Compose ([Facts about systemd's and Compose's env files](#facts-about-systemds-and-composes-env-files)). The loader is stricter than it has to be in four places, where the three happen to agree: `#` without a space before it, a lone `'`, plain double quotes, and a space before the `=`. A quote after a space is refused too, since how systemd and Compose read one was never checked. One short rule, "anything unusual goes in single quotes", is easier to follow than the exact edge of each.
+*Why:* Compose expands `$` and strips inline ` #` comments on unquoted lines, and treats bare names and `export` specially ([Facts about Compose's env files](#facts-about-composes-env-files)). One short rule, "anything unusual goes in single quotes right after `=`", prevents silent misreads.
 
 **The settings both services read:**
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `SCOOTER_TZ` | `Asia/Kolkata` | The owner's IANA time zone, written as the tz database writes it ([Time](shared-code.md#time)), used where [The owner's fixed choices](../ARCHITECTURE.md#the-owners-fixed-choices) say. Each service reads its own, so the owner keeps the two the same |
-| `DATA_DIR`, `CONFIG_DIR` | `/data`, `/config` | The data folder and the config folder, the roots of every path ([Paths](shared-code.md#paths)), each an absolute path. Docker uses the defaults, a native install sets its own in both files ([setup](install.md#setup)), and development and the tests give their own. The runner refuses a `DATA_DIR` that holds a `:` or a control character, such as a line break: its VMs' `PATH` names a folder of it, which a `:` would split ([Environment](sandbox.md#environment)), and each line of a run's index file a path of it, which a line break would split ([The index file](run.md#the-index-file)) |
+| `DATA_DIR`, `CONFIG_DIR` | `/data`, `/config` | The data folder and the config folder, the roots of every path ([Paths](shared-code.md#paths)), each an absolute path. Docker uses the defaults, and development and the tests give their own. The runner refuses a `DATA_DIR` that holds a `:` or a control character, such as a line break: its VMs' `PATH` names a folder of it, which a `:` would split ([Environment](sandbox.md#environment)), and each line of a run's index file a path of it, which a line break would split ([The index file](run.md#the-index-file)) |
 
 The other settings are in the documents of the components that read them: [WhatsApp](whatsapp.md#settings), [email](email.md#settings), [delivery](delivery.md#settings), [backups](backups.md#settings), [the runner](runner.md#settings), [the network policy](network-policy.md#settings) and [the sandbox](sandbox.md#settings). Those of email and of backups say when each is on, and what it then needs.
 
@@ -90,7 +89,7 @@ The tuning numbers are in `src/common/limits.mjs` ([The code's layers](../ARCHIT
 - **Every field is required but `thinking` and `reads`,** and a key the format doesn't have, at any level, is a fault that names it, as an unknown variable in an env file is. *Why:* the format has no defaults, and a default the owner didn't write is a setting they can't see. A misspelled `reply_mod` would otherwise leave the default in force without a word. *Why `reads` may be left out:* issue 25 gives it one: the whole datastore and the agent's own folder.
 - **It is read as YAML 1.2, with the core schema,** so `on:` is a key and not `true`, and `21:30` unquoted is a time and not 1,290 minutes, as YAML 1.1 would have them ([Facts about yaml 2.9.1](#facts-about-yaml-291)). Duplicate keys, and the parser's warnings, such as a YAML tag (`!name`) it doesn't know, are faults too.
 
-**The default,** `config/agents.yaml`, is the format's example and the file the owner edits, with comments that say what each field takes: one agent, `lifelog`, with its six skills, reading the datastore and its own folder, writing its `views/` and `memory/`, sending on WhatsApp, with quiet replies and a daily session, run on every batch of new messages from WhatsApp and email and for an evening check-in at 21:30, tagged `check-in`, each with its prompt. Its prompt for new messages gives the time, the settings, the two folders, what the run may change, and the numbers of the lines, given before and then new, which [The prompt](runner.md#the-prompt) shows filled in; lifelog's prompt goes by what it gives ([The prompt](agent.md#the-prompt)). Its comment on the paths says "relative to this config folder", the folder's name being `/config` only in Docker. *Why the check-in is on:* it is the example the owner starts from. It is a message the bot sends on its own every evening, where the bot is otherwise quiet (principle 6 of [What Scooter does](../ARCHITECTURE.md#what-scooter-does)), so the README says how to remove it ([The agent's instructions](../../README.md#the-agents-instructions)).
+**The default,** `config/agents.yaml`, is the format's example and the file the owner edits, with comments that say what each field takes: one agent, `lifelog`, with its six skills, reading the datastore and its own folder, writing its `views/` and `memory/`, sending on WhatsApp, with quiet replies and a daily session, run on every batch of new messages from WhatsApp and email and for an evening check-in at 21:30, tagged `check-in`, each with its prompt. Its prompt for new messages gives the time, the settings, the two folders, what the run may change, and the numbers of the lines, given before and then new, which [The prompt](runner.md#the-prompt) shows filled in; lifelog's prompt goes by what it gives ([The prompt](agent.md#the-prompt)). Its comment on the paths says "relative to this config folder", the folder's name being `/config` in Docker and configurable in development and tests. *Why the check-in is on:* it is the example the owner starts from. It is a message the bot sends on its own every evening, where the bot is otherwise quiet (principle 6 of [What Scooter does](../ARCHITECTURE.md#what-scooter-does)), so the README says how to remove it ([The agent's instructions](../../README.md#the-agents-instructions)).
 
 **The fields:**
 
@@ -155,22 +154,22 @@ The tuning numbers are in `src/common/limits.mjs` ([The code's layers](../ARCHIT
 
 `yaml` is pinned in `package.json`, and only `config.mjs` imports it ([The code's layers](../ARCHITECTURE.md#the-codes-layers)). With `version: '1.2'` and `schema: 'core'` it reads `09:05` as a string, `on` as a key, and `010` as 10. A duplicate key is an error, and a YAML tag it doesn't know a warning, which the check turns into a fault.
 
-## Facts about systemd's and Compose's env files
+## Facts about Compose's env files
 
-Checked by hand on 2026-11-16, with systemd 255 (`systemd-run --user -p EnvironmentFile=…`) and Docker Compose v5.3.1 (`env_file:`), each running a script that prints its environment.
+Checked by hand on 2026-11-16, with Docker Compose v5.3.1 (`env_file:`), running a script that prints its environment.
 
-A file in the format above came out the same from both, and the same as from `parseEnvFile`: comments, indented ones too; an empty value; a value with spaces inside; spaces around a value, which both trim; a URL; and single-quoted values holding `$$`, `${HOME}`, `\`, `#`, double quotes and spaces at the ends, all kept as written.
+A file in the format above came out the same from Compose and from `parseEnvFile`: comments, indented ones too; an empty value; a value with spaces inside; spaces around a value, which Compose trims; a URL; and single-quoted values holding `$$`, `${HOME}`, `\`, `#`, double quotes and spaces at the ends, all kept as written.
 
-Lines outside the format, each of which the loader refuses, the last row's too:
+Lines outside the format, each of which the loader refuses:
 
-| Line | systemd | Compose |
-|---|---|---|
-| `A=pa$$word` | `pa$$word` | `pa$word` |
-| `B=${HOME}/x` | `${HOME}/x` | the home folder, then `/x` |
-| `C=back\slash` | `backslash` | `back\slash` |
-| `D=value # comment` | `value # comment` | `value` |
-| `M='two' words` | `twowords` | `two` |
-| `export I=1` | nothing set | `I` is `1` |
-| `; L=1` | a comment | the whole file is refused |
-| `H`, a bare name | ignored | taken from Compose's own environment |
-| `E=value#1`, `F="double"`, `G=it's`, `J = 1`, a space before the name | the same in both | the same in both |
+| Line | Compose |
+|---|---|
+| `A=pa$$word` | `pa$word` |
+| `B=${HOME}/x` | the home folder, then `/x` |
+| `C=back\slash` | `back\slash` |
+| `D=value # comment` | `value` |
+| `M='two' words` | `two` |
+| `export I=1` | `I` is `1` |
+| `; L=1` | the whole file is refused |
+| `H`, a bare name | taken from Compose's own environment |
+| `E=value#1`, `F="double"`, `G=it's`, `J = 1`, a space before the name | accepted by Compose, refused by the stricter format |

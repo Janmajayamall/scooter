@@ -52,8 +52,7 @@ RUN set -eu; \
 
 COPY --from=wacli /go/bin/wacli /usr/local/bin/wacli
 
-# Scooter's users, without a login shell or a home, as `setup` makes them natively, at their
-# fixed uids.
+# Scooter's users, without a login shell or a home, at their fixed uids.
 RUN set -eu; \
     for user in scooter-wacli:10001 scooter-runner:10002 scooter-mail:10003; do \
       name="${user%%:*}"; id="${user##*:}"; \
@@ -61,8 +60,8 @@ RUN set -eu; \
       useradd --system --uid "$id" --gid "$id" --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --comment Scooter "$name"; \
     done
 
-# The data folder, with its folders' owners and modes, as `setup` makes it natively (`dataFolders`
-# in src/ops/setup.mjs, which a test holds this list to), and the config folder's mount point.
+# The data folder, with its folders' owners and modes (`dataFolders` in src/ops/layout.mjs, which
+# a test holds this list to), and the config folder's mount point.
 RUN set -eu; \
     install -d -o root -g root -m 0755 /data; \
     install -d -o root -g scooter-runner -m 0750 /data/datastore; \
@@ -81,7 +80,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean -
 COPY src ./src
 RUN chmod -R a+rX,go-w /app
 
-# The services run in UTC, as the systemd units do.
+# The services run in UTC.
 ENV TZ=UTC
 ENTRYPOINT ["tini", "--", "node", "/app/src/cli.mjs"]
 CMD ["help"]

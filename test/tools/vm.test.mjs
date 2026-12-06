@@ -556,7 +556,7 @@ test("VM 4: killing the starting process's group leaves no QEMU; killing the pro
   const dir = makeTestDir(t)
   const holder = new URL('../support/vm-holder.mjs', import.meta.url).pathname
 
-  // Starts a VM from a process in a group of its own, as a service manager starts the runner.
+  // Starts a VM from a process in a group of its own, as tini in the container starts the runner.
   async function startHolder(name) {
     const tmp = path.join(dir, name)
     fs.mkdirSync(tmp)

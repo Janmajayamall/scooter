@@ -11,9 +11,10 @@ import { SettingsError, loadSettings } from './common/settings.mjs'
 
 // The commands. For each:
 // - `side`: whose settings it loads. `bridge` reads `bridge.env`, and `runner` reads `runner.env`.
-//   `host` is for the two commands root runs on the machine itself, which load neither here.
+//   `host` is for commands that load neither side's settings here (`build-image`, which reads only
+//   `DATA_DIR` and `CONFIG_DIR`).
 // - `usage` and `summary`: for the help text.
-// - `where`: where it runs, which the help text shows beside the command. Natively a command runs as its service's user.
+// - `where`: the Compose service or container it runs in, which the help text shows beside the command.
 // - `load`: returns the function that carries the command out. It imports the command's code
 //   only when the command is run. A command without one isn't built yet.
 // - `wrongUser`: for a command that runs as its side's user only, returns the function that says
@@ -35,23 +36,14 @@ export const COMMANDS = {
     usage: 'runner',
     where: 'runner',
     summary: 'Run the runner',
-    // The runner, with pi's runs in Gondolin VMs, and its own waits between starts unless
-    // its service manager keeps them.
+    // The runner, with pi's runs in Gondolin VMs, keeping its own waits between starts.
     load: async () => {
-      const [{ runRunner }, { openGondolinSandbox }, { keepsRestartWaits }] = await Promise.all([
+      const [{ runRunner }, { openGondolinSandbox }] = await Promise.all([
         import('./runner/main.mjs'),
         import('./runner/sandbox/gondolin.mjs'),
-        import('./runner/restarts.mjs'),
       ])
-      return ({ settings, stderr }) => runRunner({ settings, stderr, openSandbox: openGondolinSandbox, restartWaits: keepsRestartWaits() })
+      return ({ settings, stderr }) => runRunner({ settings, stderr, openSandbox: openGondolinSandbox, restartWaits: true })
     },
-  },
-  setup: {
-    side: 'host',
-    usage: 'setup [--no-services]',
-    where: 'the host, as root',
-    summary: 'Create the users, folders, env files and services of a native install',
-    load: async () => (await import('./ops/setup.mjs')).runSetup,
   },
   doctor: {
     side: 'runner',
@@ -87,7 +79,7 @@ export const COMMANDS = {
   'build-image': {
     side: 'host',
     usage: 'build-image',
-    where: 'the host, as root; in Docker, a container of its own: docker compose run --rm build-image',
+    where: 'build-image container: docker compose run --rm build-image',
     summary: 'Build the VM image that pi runs in',
     load: async () => (await import('./runner/sandbox/image.mjs')).runBuildImage,
   },
@@ -205,8 +197,7 @@ export async function main(argv, { env = process.env, stdout = process.stdout, s
   return (await run({ args, settings, env, stdout, stderr })) ?? 0
 }
 
-// True when this file is what Node was started with, also through the `scooter` link that npm or
-// `setup` makes to it.
+// True when this file is what Node was started with, also through a link to it.
 function startedDirectly() {
   try {
     return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href

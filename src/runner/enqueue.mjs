@@ -39,7 +39,7 @@ import { checkJob, jobFileName } from '../common/jobfile.mjs'
 import { limits } from '../common/limits.mjs'
 import { createLog } from '../common/log.mjs'
 import { dayOfDate, makePaths } from '../common/paths.mjs'
-import { createProc, inDocker } from '../common/proc.mjs'
+import { createProc } from '../common/proc.mjs'
 import { isDate, isoSeconds, systemClock } from '../common/time.mjs'
 import { ConfigError, checkJobWrites, jobPromptProblems, loadConfig, parseConfig } from './config.mjs'
 import { openDatastore } from './datastore.mjs'
@@ -250,7 +250,7 @@ export async function queueJob({ args, settings, clock = systemClock }) {
   return { job: written, file: path.join(dir, jobFileName(written.id)), runner: await instanceAnswers(paths.runnerSocket) }
 }
 
-// The runner's user, as `setup` makes it and the Docker image has it.
+// The runner's user, as the Docker image defines it.
 const RUNNER_USER = 'scooter-runner'
 
 // Why `scooter backfill` doesn't run as the user it runs as, or null. It makes the jobs' folder
@@ -258,13 +258,12 @@ const RUNNER_USER = 'scooter-runner'
 // folder is one the runner can't read, so the job never runs, and a later command as the runner's
 // user can't write there. Where that user isn't there, as in development, it runs as whoever runs
 // it. As `doctor` does (`wrongUser` in `src/ops/doctor.mjs`). `src/cli.mjs` asks it before anything
-// is read, the runner's settings among them: natively `runner.env` is the runner's user's alone, so
-// another user would be told it can't be read, and not how to run the command.
-export async function wrongUser({ proc = createProc({ log: createLog({ component: 'backfill' }) }), uid = process.getuid?.(), docker = inDocker() } = {}) {
+// is read, the runner's settings among them, so another user is told how to run the command rather
+// than getting a settings error first.
+export async function wrongUser({ proc = createProc({ log: createLog({ component: 'backfill' }) }), uid = process.getuid?.() } = {}) {
   const runnerUser = await proc.findUser(RUNNER_USER)
   if (runnerUser === null || runnerUser.uid === uid) return null
-  const how = docker ? 'docker compose run --rm runner backfill …' : `sudo -u ${RUNNER_USER} scooter backfill …`
-  return `backfill writes the job into the runner's folder, so it runs as ${RUNNER_USER}, not as uid ${uid}: ${how}`
+  return `backfill writes the job into the runner's folder, so it runs as ${RUNNER_USER}, not as uid ${uid}: docker compose run --rm runner backfill …`
 }
 
 // `scooter backfill`: queues the job, and says so on stdout. Exits with 0 once it is written, 2

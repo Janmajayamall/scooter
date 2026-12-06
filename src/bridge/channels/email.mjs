@@ -40,7 +40,7 @@ import { MEDIA_ERRORS } from '../intake.mjs'
 // The email reader, run with Node: `node --disable-sigusr1 <READER> run`. Without the flag, Node
 // answers SIGUSR1 by opening its debugger on 127.0.0.1:9229, where any local user could run code
 // as `scooter-mail`, which holds the mailbox's password. The signal is the bridge's, to back up
-// now, and a signal to the whole service, as `systemctl kill` sends by default, reaches the
+// now, and a signal sent to every process in the container could otherwise reach the
 // reader too. With the flag, Node ignores it from the moment it starts.
 const READER = fileURLToPath(new URL('../../mail/reader.mjs', import.meta.url))
 export const DEFAULT_READER = { program: process.execPath, args: ['--disable-sigusr1', READER] }
@@ -585,8 +585,8 @@ export function createEmail({ settings, paths, proc, log, clock = systemClock, u
     // Starts the reader, and the spool's consumer.
     async start(onRecord) {
       if (running) throw new Error('the email channel is already started')
-      // The reader reads and writes only its own folder. A native install makes it in
-      // `setup`; here it is made if it's missing, as in development.
+      // The reader reads and writes only its own folder. The Docker image makes it;
+      // here it is made if it's missing, as in development.
       for (const dir of [paths.mail, paths.mailSpool]) ensureDir(dir, { mode: 0o700, owner: user })
       const supervisor = proc.supervise(reader.program, [...reader.args, 'run'], {
         env,

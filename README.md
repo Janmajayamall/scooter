@@ -2,11 +2,10 @@
 
 Scooter keeps a log of your life from what you send it. You send receipts, run screenshots, food photos, tickets and short notes to a second WhatsApp number, the bot, or email them to a mailbox of Scooter's own. Scooter keeps every message for good. An AI agent turns them into spreadsheets, and asks you when it's unsure. Everything is backed up every night, encrypted.
 
-This README is for installing and running it on Linux, natively or with Docker. `docs/ARCHITECTURE.md` maps the parts, with a document for each in `docs/architecture/`, and `AGENTS.md` says how to work on the code.
+This README is for installing and running it on Linux with Docker. `docs/ARCHITECTURE.md` maps the parts, with a document for each in `docs/architecture/`, and `AGENTS.md` says how to work on the code.
 
 - [How it fits together](#how-it-fits-together)
 - [What you need](#what-you-need)
-- [Install natively](#install-natively)
 - [Install with Docker](#install-with-docker)
 - [KVM](#kvm)
 - [The accounts and keys](#the-accounts-and-keys)
@@ -44,75 +43,14 @@ The two services share folders and never talk over the network. Nothing listens 
 - Optional: **a mailbox used only by Scooter**, at a provider that allows IMAP with an app password, such as Gmail, iCloud or Fastmail. Never your own mailbox.
 - Optional, but you want it: **an S3-compatible bucket** for backups, at Cloudflare R2 or Backblaze B2.
 
-## Install natively
-
-Two systemd services, `scooter-bridge` and `scooter-runner`. Everything below runs as root, or with `sudo`.
-
-**1. Prerequisites.** Node ≥ 22.19 installed system-wide (not under someone's home folder, which the service users can't reach), git, QEMU for the machine's architecture, and the tools `build-image` needs:
-
-```sh
-sudo apt install git bzip2 lz4 cpio e2fsprogs qemu-system-x86 qemu-utils   # qemu-system-arm on arm64
-```
-
-restic 0.19.1 and wacli 0.26.0 go in `/usr/local/bin`, each checked against its checksum. For amd64:
-
-```sh
-cd /tmp
-curl -fsSLO https://github.com/restic/restic/releases/download/v0.19.1/restic_0.19.1_linux_amd64.bz2
-echo 'f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c  restic_0.19.1_linux_amd64.bz2' | sha256sum -c -
-bunzip2 restic_0.19.1_linux_amd64.bz2 && sudo install -m 0755 restic_0.19.1_linux_amd64 /usr/local/bin/restic
-
-curl -fsSLO https://github.com/openclaw/wacli/releases/download/v0.26.0/wacli_0.26.0_linux_amd64.tar.gz
-echo '2c28f65e2f9aaf32585288229db1f916c6c5fb5db9513715017d528513604b44  wacli_0.26.0_linux_amd64.tar.gz' | sha256sum -c -
-mkdir wacli && tar -xzf wacli_0.26.0_linux_amd64.tar.gz -C wacli ./wacli && sudo install -m 0755 wacli/wacli /usr/local/bin/wacli
-```
-
-On arm64 the files end in `linux_arm64`, with the checksums `a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465` for restic and `777a5dccece12421b7ee4af001b074e5ebc1c7a63f732cf642c3e7b3c4d7c7b9` for wacli.
-
-**2. The code**, in a folder that is root's and that every user can read:
-
-```sh
-sudo git clone <this repository> /opt/scooter
-cd /opt/scooter && sudo npm ci --omit=dev --ignore-scripts
-```
-
-**3. Setup.** The first time, run it with Node, since it is what writes the `scooter` command:
-
-```sh
-sudo node /opt/scooter/src/cli.mjs setup
-```
-
-It checks first, and stops, listing every problem, unless Node and the code are root's, writable by root alone, and readable by every user, since the bridge runs both as root. Then it makes the three users, puts `scooter-runner` in the `kvm` group (making the group if the machine has none), makes the data folder `/var/lib/scooter` with the owners and modes of [Folders and their owners](docs/ARCHITECTURE.md#folders-and-their-owners), copies the repository's `config/` to `/etc/scooter/config`, writes `/etc/scooter/bridge.env` and `runner.env` from the examples, writes `/usr/local/bin/scooter`, and installs and enables the two services without starting them. It is safe to run again: it never overwrites an env file or the config, and puts owners and modes right. An env file you copied there by hand must set `DATA_DIR=/var/lib/scooter` and `CONFIG_DIR=/etc/scooter/config`, as `setup` does, or it refuses it.
-
-**4. Fill in the env files**, `/etc/scooter/bridge.env` and `/etc/scooter/runner.env` (see [The env files](#the-env-files) and [The accounts and keys](#the-accounts-and-keys)).
-
-**5. Build the VM image** pi runs in, into `/var/lib/scooter/runner/image`. It runs as root, in a folder only root can write; about 15 seconds and 530 MB:
-
-```sh
-sudo scooter build-image
-```
-
-**6. Link WhatsApp** to the bot's number, then start the services and check:
-
-```sh
-sudo scooter pair                      # shows a QR code to scan in WhatsApp Business: Linked devices
-sudo systemctl start scooter-bridge scooter-runner
-sudo -u scooter-runner scooter doctor
-```
-
-`scooter pair --phone +919812345678` gives a code to type into the phone instead of a QR code. `pair` does nothing while wacli is linked: to link it again, unlink it first on the phone. `doctor` runs as `scooter-runner` only, since it checks what the runner can reach (see [When something goes wrong](#when-something-goes-wrong)); so does `backfill`, since it writes into the runner's folder (see [Backfills](#backfills)). Run as another user, either refuses, and says how to run it.
-
-Commands run as their service's user: `sudo scooter <command>` for the bridge's (`pair`, `email-check`, `status`, `backup-init`, `snapshots`, `check`, `restore`), `sudo -u scooter-runner scooter <command>` for the runner's (`doctor`, `backfill`). `scooter help` lists them. The logs are in the journal: `journalctl -u scooter-bridge -u scooter-runner`.
-
-Where things are: the data in `/var/lib/scooter`, the settings in `/etc/scooter`, the agent's instructions in `/etc/scooter/config`.
-
 ## Install with Docker
 
 One image, two services, `bridge` and `runner`, in `compose.yaml`. The host needs Docker with Compose, and git; nothing else.
 
 ```sh
 git clone <this repository> scooter && cd scooter
-cp bridge.env.example bridge.env && cp runner.env.example runner.env    # then fill them in
+cp bridge.env.example bridge.env && cp runner.env.example runner.env
+chmod 600 bridge.env runner.env                                        # then fill them in
 docker compose build
 docker compose run --rm build-image
 docker compose up -d
@@ -120,20 +58,19 @@ docker compose run --rm runner doctor
 docker compose run --rm bridge pair
 ```
 
-- **`build-image`** builds the VM image into the data volume. Run it after installing and after each upgrade, with the runner stopped. It runs in a container of its own, as root and privileged, because Gondolin's builder makes a chroot with `/proc` and `/dev` mounted in it: under rootful Docker that container is root on the host, as a native build is.
+- **`build-image`** builds the VM image into the data volume (about 15 seconds and 530 MB). Run it after installing and after each upgrade, with the runner stopped. It runs in a container of its own, as root and privileged, because Gondolin's builder makes a chroot with `/proc` and `/dev` mounted in it: under rootful Docker that container has root access on the host.
+- **Pairing** (`docker compose run --rm bridge pair`) shows a QR code to scan in WhatsApp Business → Linked devices; pass `--phone +919812345678` for a pairing code instead. `pair` does nothing while wacli is linked: to link it again, unlink it first on the phone.
 - **The data** is one named volume, `scooter_data`, mounted at `/data` in every container. A new volume starts as a copy of the image's `/data`, whose folders have the right owners and modes, which keep each service out of the others' folders. Keep the named volume: a bind mount of a host folder in its place starts empty, and then its folders must first be made with their owners, as the `Dockerfile` makes them.
-- **The config** is the repository's `./config`, mounted read-only into the runner. Its files must be readable by other users of the host, as git leaves them under the usual umask.
-- **Commands** run with `docker compose run --rm <service> <command>`: `bridge` for `pair`, `email-check`, `status`, `backup-init`, `snapshots`, `check` and `restore`, `runner` for `doctor` and `backfill`. Logs: `docker compose logs bridge runner`.
+- **The config** is the repository's `./config`, mounted read-only at `/config` in the runner. Its files must be readable by other users of the host, as git leaves them under the usual umask.
+- **Commands** run with `docker compose run --rm <service> <command>`: `bridge` for `pair`, `email-check`, `status`, `backup-init`, `snapshots`, `check` and `restore`, `runner` for `doctor` and `backfill`. `doctor` and `backfill` run as `scooter-runner` only and refuse other users. `docker compose run --rm bridge help` lists all commands. Logs: `docker compose logs bridge runner`.
 - **Without KVM** pi's VMs run under emulation. To use KVM, see the next section.
 - **Ubuntu 24.04 with rootless Docker** needs Docker's AppArmor profile for `rootlesskit`, which Docker's documentation on rootless mode gives, because Ubuntu restricts unprivileged user namespaces.
 
 ## KVM
 
-pi's VMs run fast only if the runner can open `/dev/kvm`. `doctor` says which case applies, and what to do.
+pi's VMs run fast only if the runner can open `/dev/kvm`. `doctor` says which case applies, and what to do. Without `/dev/kvm` on the host at all, turn on virtualization in the firmware, or nested virtualization if the machine is itself a VM, such as a cloud server.
 
-**Natively**, `setup` puts `scooter-runner` in the `kvm` group, and the runner's service has `SupplementaryGroups=kvm`. Without `/dev/kvm` at all, turn on virtualization in the firmware, or nested virtualization if the machine is itself a VM, such as a cloud server.
-
-**Docker** takes a second Compose file, named in a `.env` file beside `compose.yaml`, which every `docker compose` command there reads:
+To enable KVM in Docker, add a second Compose file in a `.env` file beside `compose.yaml`, which every `docker compose` command there reads:
 
 - *Rootful Docker*, the usual install:
   ```sh
@@ -151,7 +88,7 @@ pi's VMs run fast only if the runner can open `/dev/kvm`. `doctor` says which ca
   udevadm control --reload && udevadm trigger --action=change --name-match=kvm
   getfacl /dev/kvm     # lists user:<uid>:rw-
   ```
-  On a desktop with a logged-in seat, systemd resets the ACLs on `/dev/kvm` whenever any VM of the machine starts or stops, and the rule puts this one back: a VM of Scooter's that starts in that very moment could fail to start, which pauses runs for 30 minutes. `MODE="0666"` on `/dev/kvm` would avoid that, and give every user of the machine KVM, which Ubuntu chose not to; that choice is yours. A server has no seat session.
+  On a desktop with a logged-in seat, Ubuntu's device rules reset the ACLs on `/dev/kvm` whenever any VM of the machine starts or stops, and the rule puts this one back: a VM of Scooter's that starts in that very moment could fail to start, which pauses runs for 30 minutes. `MODE="0666"` on `/dev/kvm` would avoid that, and give every user of the machine KVM, which Ubuntu chose not to; that choice is yours. A server has no seat session.
 
 Then `docker compose up -d`, and `docker compose run --rm runner doctor` reports KVM.
 
@@ -161,7 +98,7 @@ Then `docker compose up -d`, and `docker compose run --rm runner doctor` reports
 
 ### The bot number
 
-Register the bot's number in WhatsApp Business on a phone, link wacli to it with `scooter pair`, and open WhatsApp Business on that phone at least every two weeks. Put your own number in `OWNER_NUMBER` in `bridge.env`, in international format. Scooter takes messages from that number alone. WhatsApp sometimes delivers your messages from an ID such as `123456789012345@lid`: the bridge then logs that it dropped a message from it, with the hint to add it to `OWNER_JIDS`.
+Register the bot's number in WhatsApp Business on a phone, link wacli to it with `docker compose run --rm bridge pair`, and open WhatsApp Business on that phone at least every two weeks. Put your own number in `OWNER_NUMBER` in `bridge.env`, in international format. Scooter takes messages from that number alone. WhatsApp sometimes delivers your messages from an ID such as `123456789012345@lid`: the bridge then logs that it dropped a message from it, with the hint to add it to `OWNER_JIDS`.
 
 wacli is unofficial, so WhatsApp could ban the bot's number.
 
@@ -169,7 +106,7 @@ wacli is unofficial, so WhatsApp could ban the bot's number.
 
 Optional. Make a mailbox only Scooter uses, turn on IMAP and two-step verification, and make an app password. In `bridge.env`: `EMAIL_IMAP_HOST` (such as `imap.gmail.com`), `EMAIL_USER`, `EMAIL_PASSWORD` (the app password), and `EMAIL_OWNER_ADDRESSES`, your own addresses. Scooter keeps only mail from those addresses that passes DMARC, so your domain must publish a DMARC record (Gmail's and iCloud's do).
 
-Then send an email to the mailbox from your own address, and run `scooter email-check` (`docker compose run --rm bridge email-check`). It lists the newest 5 messages, with the server named in the topmost `Authentication-Results` header of each and whether it would be kept. Put that server's name in `EMAIL_AUTHSERV_ID`, such as `mx.google.com`: the bridge doesn't start with email on and without it.
+Then send an email to the mailbox from your own address, and run `docker compose run --rm bridge email-check`. It lists the newest 5 messages, with the server named in the topmost `Authentication-Results` header of each and whether it would be kept. Put that server's name in `EMAIL_AUTHSERV_ID`, such as `mx.google.com`: the bridge doesn't start with email on and without it.
 
 Email only comes in. Replies about an email arrive on WhatsApp.
 
@@ -195,22 +132,22 @@ AWS_SECRET_ACCESS_KEY=...
 # RESTIC_REPOSITORY=b2:<bucket>:scooter
 # B2_ACCOUNT_ID=...
 # B2_ACCOUNT_KEY=...
-# Either way:
+# Required for backups:
 RESTIC_PASSWORD='a long random password'
 ```
 
-Keep `RESTIC_PASSWORD` in a password manager too: the env files aren't backed up, and without the password no backup can be read. Then, once: `sudo scooter backup-init` (`docker compose run --rm bridge backup-init`).
+Keep `RESTIC_PASSWORD` in a password manager too: the env files aren't backed up, and without the password no backup can be read. Then, once: `docker compose run --rm bridge backup-init`.
 
 ## The env files
 
-Each service reads its own file, so neither sees the other's secrets: the bridge `bridge.env`, the runner `runner.env`. Natively they are in `/etc/scooter/`, mode 0600, the first root's and the second `scooter-runner`'s; in Docker, beside `compose.yaml`. `bridge.env.example` and `runner.env.example` explain every variable.
+Compose passes each service its own file, so neither sees the other's secrets: `bridge.env` for the bridge, `runner.env` for the runner, both beside `compose.yaml` (mode 0600). `bridge.env.example` and `runner.env.example` explain every variable.
 
 - One `KEY=value` a line, no space before the `=`, comments on lines of their own.
 - A value with `$`, `\`, `#` or a double quote in it goes in single quotes, the first right after the `=`: `RESTIC_PASSWORD='pa$$word'`. Nothing is expanded. A value can't hold a single quote.
 - A variable left out takes its default. One already in the service's environment wins over the file.
-- A name the service doesn't know is an error, so a misspelled one doesn't go unnoticed.
+- Compose loads these files into each container's environment (`env_file:`), where Scooter ignores unknown variable names, so double-check names against `bridge.env.example` and `runner.env.example`. Unknown-name checking runs only when Scooter reads an env file directly via `SCOOTER_ENV_DIR` (as in local development and tests).
 
-The ones you set: `OWNER_NUMBER` (bridge) and `OPENROUTER_API_KEY` (runner), always; the mailbox and the bucket, if you use them; `SCOOTER_TZ`, your time zone, the same in both (default `Asia/Kolkata`); and `HOME_CURRENCY` (default `INR`). The others have defaults you can leave: `AGENT_INTERNET=off`, `AGENT_ACCEL=auto`, `BACKUP_TIME=03:30`, `BATCH_SECONDS=8`, `SESSION_ROLLOVER_HOUR=4`, the backups' retention. Restart a service after changing its file.
+The ones you set: `OWNER_NUMBER` (bridge) and `OPENROUTER_API_KEY` (runner), always; the mailbox and the bucket, if you use them; `SCOOTER_TZ`, your time zone, the same in both (default `Asia/Kolkata`); and `HOME_CURRENCY` (default `INR`). The others have defaults you can leave: `AGENT_INTERNET=off`, `AGENT_ACCEL=auto`, `BACKUP_TIME=03:30`, `BATCH_SECONDS=8`, `SESSION_ROLLOVER_HOUR=4`, the backups' retention. Run `docker compose up -d` after changing either file so Compose recreates the service with the new environment.
 
 ## Daily use
 
@@ -219,18 +156,16 @@ Send the bot what you want kept: a receipt photo, a screenshot of a run, a note 
 Everything you send is a message to file: Scooter takes no commands on WhatsApp. **How it is doing** is on the machine:
 
 ```sh
-sudo scooter status                        # natively
-docker compose run --rm bridge status      # Docker
+docker compose run --rm bridge status
 ```
 
 It prints the bridge, when it started and when it last wrote its status, or when it stopped; the channels; the newest message; when the runner started, and whether it waits after stopping on an error; the agent's last run, whether runs are paused and why, and the messages pending, retrying and failed; each backfill, how far it has got, and whether it waits after a failure of its own; the VMs' accelerator, the image's age, zero data retention, internet access, the network log's last 24 hours, and the backups. It reads only files, so it works with the bridge stopped, and changes nothing. Nothing tells you on WhatsApp that the runner is down, and `scooter status` doesn't say so either: it shows when the runner last started, the agent's last run and the messages pending, which only get older and more while it is down. The logs say whether it runs ([When something goes wrong](#when-something-goes-wrong)).
 
-**The views** are in the agent's folder, `agents/lifelog/` in the data folder: `views/expenses.csv`, `runs.csv`, `meals.csv`, `flights.csv`, `stays.csv` and `people.csv`. The folder is a git repository, with a commit for each batch. To copy the views out:
+**The views** are in the agent's folder, `agents/lifelog/` in the data folder: `views/expenses.csv`, `runs.csv`, `meals.csv`, `flights.csv`, `stays.csv` and `people.csv`. The folder is a git repository, with a commit for each batch. To copy the views out or inspect history:
 
 ```sh
-sudo cp -r /var/lib/scooter/agents/lifelog/views ~/scooter-views && sudo chown -R "$USER" ~/scooter-views   # natively
-docker compose cp runner:/data/agents/lifelog/views ./scooter-views                                          # Docker
-sudo -u scooter-runner git -C /var/lib/scooter/agents/lifelog log --stat                                      # what changed when
+docker compose cp runner:/data/agents/lifelog/views ./scooter-views
+docker compose run --rm --entrypoint git runner -C /data/agents/lifelog log --stat   # what changed when
 ```
 
 A guess is marked ❓ at the start of a row's `note`, and the open questions are in `memory/needs-review.md`.
@@ -239,7 +174,7 @@ A guess is marked ❓ at the start of a row's `note`, and the open questions are
 
 ## The agent's instructions
 
-They are your files, in the config folder (`/etc/scooter/config` natively, `./config` in Docker): `agents.yaml`, the prompt `prompts/lifelog.md`, and a folder for each skill under `skills/`, each with a `SKILL.md`. The agent can't change them. The prompt tells the agent to read its memory and the runner's own skill, `scooter`, before anything else: the runner shows it neither, and the skill says how it marks each message and sends you one. Restart the runner after a change; it checks the files at its start, and refuses to start, naming the field, when something is wrong.
+They are your files, in `./config` (mounted read-only at `/config` in the runner): `agents.yaml`, the prompt `prompts/lifelog.md`, and a folder for each skill under `skills/`, each with a `SKILL.md`. The agent can't change them. The prompt tells the agent to read its memory and the runner's own skill, `scooter`, before anything else: the runner shows it neither, and the skill says how it marks each message and sends you one. Restart the runner after a change; it checks the files at its start, and refuses to start, naming the field, when something is wrong.
 
 - **What the agent is told for each run** is the `prompt` of the entry under `run` that starts it, in `agents.yaml`. The runner fills in its variables, and adds nothing: a run for new messages is given their numbers, and the agent reads each with `show`. A message you deleted before the agent was given it isn't given: only its deletion is, and `show` prints the message with it, text and all, so deleting a message doesn't keep its words from the agent.
 
@@ -269,7 +204,7 @@ They are your files, in the config folder (`/etc/scooter/config` natively, `./co
   2. Add `skills/<name>` to the agent's `skills` in `agents.yaml`.
   3. Add a line for its view to the list in `prompts/lifelog.md`: `- books.csv: books read or started (skill: books)`.
   4. To file the messages from before the skill was added, run a backfill for it (see [A new skill's view](#a-new-skills-view)).
-- **Upgrades:** the runner's own skill, `scooter`, which says how Scooter works with the agent, ships with the runner, and so do `show`, `send` and `mark`, the commands the agent reads a message with, sends you a message with and says what it did with each message with, and the time zone rules the agent's VM converts times with; they change with an upgrade. The prompt and skills don't. Natively, `setup` copies `config/` to `/etc/scooter/config` only when it isn't there, so instructions a later version improves are yours to copy or merge by hand from `/opt/scooter/config`. So is `image/build.json`, which pins pi's version: natively the runner and `build-image` read your copy of it, so an upgrade that moves the pin needs it merged before the image is built again (see [Upgrading](#upgrading)). In Docker, `./config` is the repository's own files: the `git pull` of an upgrade changes them, or meets your edits as a conflict to merge.
+- **Upgrades:** the runner's own skill, `scooter`, which says how Scooter works with the agent, ships with the runner, and so do `show`, `send` and `mark`, the commands the agent reads a message with, sends you a message with and says what it did with each message with, and the time zone rules the agent's VM converts times with; they change with an upgrade. `./config` is the repository's own files: the `git pull` of an upgrade changes them, or meets your edits as a conflict to merge.
 
 ## Backups and restore
 
@@ -278,23 +213,14 @@ They are your files, in the config folder (`/etc/scooter/config` natively, `./co
 A failed backup sends you a notice, which says when the next one is; `scooter status` shows the last one and the next. To back up now:
 
 ```sh
-sudo systemctl kill --kill-whom=main -s USR1 scooter-bridge   # natively
-docker compose kill -s SIGUSR1 bridge                          # Docker
+docker compose kill -s SIGUSR1 bridge
 ```
 
-`scooter snapshots` lists the backups, `scooter check` checks the repository.
+`docker compose run --rm bridge snapshots` lists the backups, `docker compose run --rm bridge check` checks the repository.
 
-**A restore** puts a backup back into the data folder. On a new machine, install first (natively `setup`, which makes the users the files get as their owners), then:
+**A restore** puts a backup back into the data folder. On a new machine, clone the repository, fill in your env files, and run `docker compose build` first, then:
 
 ```sh
-# Natively:
-sudo systemctl stop scooter-bridge scooter-runner
-sudo scooter snapshots                     # choose one, or take the latest
-sudo scooter restore [snapshot] [--force]
-sudo scooter build-image                   # on a new machine
-sudo systemctl start scooter-bridge scooter-runner
-
-# Docker:
 docker compose stop
 docker compose run --rm bridge snapshots
 docker compose run --rm bridge restore [snapshot] [--force]
@@ -307,10 +233,7 @@ docker compose up -d
 To look at a backup without touching the data, restore it somewhere else, with `RESTORE_TARGET`; the services can keep running:
 
 ```sh
-# Natively, into /tmp/look/var/lib/scooter/…; sudo takes the variable only after it:
-sudo RESTORE_TARGET=/tmp/look scooter restore [snapshot]
-
-# Docker, into the container's own /tmp, then copied out to ./look, as your files:
+# Into the container's own /tmp, then copied out to ./look, as your files:
 docker compose run --name scooter-look -e RESTORE_TARGET=/tmp/look bridge restore [snapshot]
 docker cp scooter-look:/tmp/look/data ./look && docker rm scooter-look
 ```
@@ -320,15 +243,14 @@ docker cp scooter-look:/tmp/look/data ./look && docker rm scooter-look
 A backfill runs the agent over your history again, as it usually runs, and sends you nothing while it works. It is a job: `scooter backfill` checks what you ask against `agents.yaml` and the datastore, writes the job's file into the agent's folder, `agents/<agent>/jobs/<ID>.json`, and exits. The running runner takes it at its next look, with no restart; a stopped runner takes it when it starts. Jobs run one at a time, in the order you wrote them, and a job goes on after a restart from where it got, before any that hasn't started. It spends on OpenRouter for every message it goes over.
 
 ```sh
-sudo -u scooter-runner scooter backfill lifelog …      # natively
-docker compose run --rm runner backfill lifelog …        # Docker
+docker compose run --rm runner backfill lifelog …
 ```
 
-It runs as the runner's user, as above. Run as another, `sudo scooter backfill` among them, it writes nothing, exits with 2, and gives the command to run.
+It runs as the runner's user, `scooter-runner`, as above. Run as another user, it writes nothing, exits with 2, and gives the command to run.
 
 - **Where it starts and stops:** at your first message, or `--from 2026-11-09`, the UTC date a message was stored, or `--from 812`, a message's number; and at the last message the agent had handled when the job started. Live runs handle what comes after.
 - **Live messages go first:** without `--hold-live`, the job works only while nothing live is waiting, so a new message is answered as usual, at most one batch later. If a batch of the job fails because OpenRouter refuses the key or is down, runs pause, live ones too, as after a live run's failure, without a notice: the job uses the agent's own model, so your messages would fail the same way, and their first failure tells you. A job of an agent of its own, given in a file, waits on its own instead, and your messages go on (see [Trying a prompt with an agent of its own](#trying-a-prompt-with-an-agent-of-its-own)).
-- **Before it changes anything** it tags the agent's last commit `before-backfill-<ID>`. The tag keeps what you asked and the prompt the job used: `sudo -u scooter-runner git -C /var/lib/scooter/agents/lifelog cat-file tag before-backfill-<ID>`. Each of its batches commits as `lifelog: backfill <ID> #812-#831`.
+- **Before it changes anything** it tags the agent's last commit `before-backfill-<ID>`. The tag keeps what you asked and the prompt the job used: `docker compose run --rm --entrypoint git runner -C /data/agents/lifelog cat-file tag before-backfill-<ID>`. Each of its batches commits as `lifelog: backfill <ID> #812-#831`.
 - **When it has finished** you get one message: "Backfill 20261123T101500123-0001 of lifelog finished: it was given 143 lines, and gave up on #1031 and #1207." `scooter status` shows each job until then, and how far it has got.
 
 ### A new skill's view
@@ -348,7 +270,6 @@ New: $seq.unread$
 Then:
 
 ```sh
-sudo -u scooter-runner scooter backfill lifelog --skills books --writes agents/lifelog/views/books.csv --prompt /etc/scooter/config/prompts/books-backfill.md
 docker compose run --rm runner backfill lifelog --skills books --writes agents/lifelog/views/books.csv --prompt /config/prompts/books-backfill.md
 ```
 
@@ -359,7 +280,6 @@ The job's runs get the `books` skill alone, can change only `views/books.csv`, a
 After changing the instructions in a way the old views should follow, file your whole history again, in its order, as it was then: rules you sent as messages are learned again where you sent them.
 
 ```sh
-sudo -u scooter-runner scooter backfill lifelog --empty --hold-live
 docker compose run --rm runner backfill lifelog --empty --hold-live
 ```
 
@@ -398,16 +318,14 @@ agents:
 Then:
 
 ```sh
-sudo -u scooter-runner scooter backfill --agent-file /etc/scooter/config/lifelog-try.yaml --from 2026-11-01
 docker compose run --rm runner backfill --agent-file /config/lifelog-try.yaml --from 2026-11-01
 ```
 
-Its views are in `agents/lifelog-try/views/`, beside lifelog's, to compare: `sudo -u scooter-runner diff -r /var/lib/scooter/agents/lifelog/views /var/lib/scooter/agents/lifelog-try/views`. It takes `--from` and no other flag: the file gives its skills, writes and prompts.
+Its views are in `agents/lifelog-try/views/`, beside lifelog's, to compare: `docker compose run --rm --entrypoint diff runner -r /data/agents/lifelog/views /data/agents/lifelog-try/views`. It takes `--from` and no other flag: the file gives its skills, writes and prompts.
 
 Its folder stays when the job is over, in the backups too, and a later job under the same name goes on in it, with the views and the memory the earlier one left. To try again from empty, give the agent another name, or remove its folder first, while no job of it is there:
 
 ```sh
-sudo -u scooter-runner rm -r /var/lib/scooter/agents/lifelog-try
 docker compose run --rm --entrypoint rm runner -r /data/agents/lifelog-try
 ```
 
@@ -420,39 +338,34 @@ If its model fails, because OpenRouter refuses it, as a key whose guardrail allo
 Remove its file; the runner drops the job at its next look:
 
 ```sh
-sudo -u scooter-runner ls /var/lib/scooter/agents/lifelog/jobs/
-sudo -u scooter-runner rm /var/lib/scooter/agents/lifelog/jobs/20261123T101500123-0001.json
-
 docker compose run --rm --entrypoint ls runner /data/agents/lifelog/jobs/
 docker compose run --rm --entrypoint rm runner /data/agents/lifelog/jobs/20261123T101500123-0001.json
 ```
 
-What the job filed so far stays, committed. To go back to before it, with the runner stopped: `sudo -u scooter-runner git -C /var/lib/scooter/agents/lifelog reset --hard before-backfill-20261123T101500123-0001` (in Docker, `docker compose run --rm --entrypoint git runner -C /data/agents/lifelog reset --hard …`). The runner's own record of your messages isn't changed by either. The reset also takes away what the agent filed from messages that arrived since the job started, and those aren't filed again: send them again, or run a backfill `--from` the first of them.
+What the job filed so far stays, committed. To go back to before it, with the runner stopped: `docker compose run --rm --entrypoint git runner -C /data/agents/lifelog reset --hard before-backfill-20261123T101500123-0001`. The runner's own record of your messages isn't changed by either. The reset also takes away what the agent filed from messages that arrived since the job started, and those aren't filed again: send them again, or run a backfill `--from` the first of them.
 
 ## When something goes wrong
 
 **`doctor`** checks what the runner needs, and changes nothing: the config, the zone rules that ship with the runner, the accelerator, QEMU, the VM image, that a VM boots from it and how long it took, the folders' owners and modes, the env files, that OpenRouter answers, and the model's endpoints that keep no data. It gives each problem with its fix, and exits with 1 when something must be fixed.
 
 ```sh
-sudo -u scooter-runner scooter doctor      # natively
-docker compose run --rm runner doctor      # Docker
+docker compose run --rm runner doctor
 ```
 
-- *`warn accelerator: emulation, since KVM can't be used`*: the runner runs, slowly. The fix says how to enable KVM in your case: the `kvm` group natively; the KVM Compose file in Docker; the firmware, or nested virtualization, when there is no `/dev/kvm`. See [KVM](#kvm).
+- *`warn accelerator: emulation, since KVM can't be used`*: the runner runs, slowly. The fix says how to enable KVM in your case: the KVM Compose file under rootful Docker, the rootless Compose file and udev rule under rootless Docker, or virtualization in the firmware or nested virtualization when there is no `/dev/kvm`. See [KVM](#kvm).
 - *`fail VM boot`*: KVM can open and still not boot a VM, as on a machine that is itself a VM without nested virtualization: enable it, or set `AGENT_ACCEL=emulation`. Otherwise build the image again.
-- *`fail VM image`*: missing, or built for another pi version than `config/image/build.json` pins: run `build-image`.
+- *`fail VM image`*: missing, or built for another pi version than `config/image/build.json` pins: run `docker compose run --rm build-image`.
 
-**The runner's restarts.** The runner stops when something outside pi goes wrong, such as a damaged datastore or a full disk, and its service manager starts it again. So that a fault that stays can't run the agent, and spend on OpenRouter, every few seconds, the starts wait 1 minute after the first stop in a row, about 5½ after the second, then 30 minutes after each:
+**The runner's restarts.** The runner stops when something outside pi goes wrong, such as a damaged datastore or a full disk, and Docker starts it again (`restart: unless-stopped`). Because Docker restarts a container that ran longer than 10 seconds at once, the runner keeps its own waits so a fault that stays can't run the agent and spend on OpenRouter every few seconds: 1 minute after the first stop in a row, about 5½ after the second, then 30 minutes after each.
 
-- Natively systemd keeps these waits, and counts the restarts until the service is started by hand or the machine starts again. After you have fixed the cause, `sudo systemctl restart scooter-runner` brings it back at once.
-- In Docker the runner keeps them itself, since Docker would start it again at once. The first wait sends you a notice ("⚠️ I stopped on an error (ENOSPC), so I wait until …"), and `scooter status` says until when and why. `docker compose restart runner` ends the wait.
-- A start that stops before it gets that far, such as on a mistake in `agents.yaml`, a missing VM image or a damaged datastore, runs nothing of pi's, and keeps no wait and sends no notice. Natively systemd waits as after any stop. In Docker, Docker starts it again by its own restart policy, whose waits are a minute at most, and `docker compose ps` shows the runner restarting.
+- The first wait sends you a notice ("⚠️ I stopped on an error (ENOSPC), so I wait until …"), and `scooter status` says until when and why. `docker compose restart runner` ends the wait.
+- A start that stops before it gets that far, such as on a mistake in `agents.yaml`, a missing VM image or a damaged datastore, runs nothing of pi's, keeps no wait and sends no notice. Docker starts it again by its own restart policy, whose waits are a minute at most, and `docker compose ps` shows the runner restarting.
 
-The logs say what went wrong: `journalctl -u scooter-runner` natively, `docker compose logs runner` in Docker. They hold IDs, kinds, sizes and timings, never the text of your messages.
+The logs say what went wrong: `docker compose logs runner`. They hold IDs, kinds, sizes and timings, never the text of your messages.
 
 **A backfill that stays "waiting to start"** in `scooter status`, while nothing else runs, may have been refused: the runner checks a job against the config as it is when it takes it, and logs `runner.job_refused` with the reason, such as a skill or a prompt that has left the config folder since, or an agent without a trigger for new messages. `scooter status` reads no config, so it can't say so. Put the config right and restart the runner, and the job is taken at its next look; or remove the job's file (see [Cancelling a job](#cancelling-a-job)).
 
-**The bridge** restarts wacli and the email reader after 5 seconds, doubling up to 5 minutes, and natively its own service restarts the same way. While wacli isn't linked the bridge logs that you should run `pair`, and replies wait.
+**The bridge** restarts wacli and the email reader after 5 seconds, doubling up to 5 minutes. While wacli isn't linked the bridge logs that you should run `pair`, and replies wait.
 
 ## The security model
 
@@ -464,15 +377,14 @@ What each part can reach, and what protects what ([The boundaries](docs/ARCHITEC
 - **Internet access**, `AGENT_INTERNET=on` in `runner.env`, also lets pi reach public HTTPS websites, which the agent may use to look something up for a filing. A misled agent could then send your data to any public website, and even an ordinary lookup tells a website what was looked up. The log shows when, which host and path, and how much, never what. It is off by default.
 - **Third-party code that faces the outside**, wacli and the email reader, runs as its own user, with only its own settings and folder. Neither can read the key, the datastore, the agent's folder, the exchange or the bridge's state.
 - **The record:** the datastore is only ever appended to, and only the bridge writes it. What the agent changes is in git, where you can see and revert it. Backups are encrypted before they leave the machine.
-- **Accepted risks:** OpenRouter and the model's provider see your messages while they process them, and keep nothing afterwards with zero data retention, except what OpenRouter's screening for child sexual abuse material flags. A malicious document can still mislead the agent into misfiling something, or telling you something wrong; git history shows what changed. A flaw in QEMU could let pi out of its VM and into the runner, which holds the OpenRouter key but none of the bridge's secrets. Natively the bridge runs as root, and so does `build-image`; in Docker `build-image` is privileged, which under rootful Docker is root on the host too.
+- **Accepted risks:** OpenRouter and the model's provider see your messages while they process them, and keep nothing afterwards with zero data retention, except what OpenRouter's screening for child sexual abuse material flags. A malicious document can still mislead the agent into misfiling something, or telling you something wrong; git history shows what changed. A flaw in QEMU could let pi out of its VM and into the runner, which holds the OpenRouter key but none of the bridge's secrets. The bridge runs as root inside its container, and `build-image` runs in a privileged container of its own, which under rootful Docker has root access on the host.
 
 ## Reading the network log
 
 Every request pi's VM makes is a line in `runner/log/<UTC date>.jsonl` in the data folder, written by the runner:
 
 ```sh
-sudo cat /var/lib/scooter/runner/log/2026-11-18.jsonl                 # natively
-docker compose exec runner cat /data/runner/log/2026-11-18.jsonl      # Docker
+docker compose exec runner cat /data/runner/log/2026-11-18.jsonl
 ```
 
 ```jsonl
@@ -498,58 +410,47 @@ Lines of one request share its `id`. No line holds a header, a body or a query s
 - **A request the agent sends itself can decide why a run failed.** The policy lets out any request shaped like pi's that carries the key's placeholder, whoever sends it, and the VM's environment holds the placeholder. So a message that misleads the agent into sending one, with `curl`, can make a failed run look like an OpenRouter outage or setup error: its batch is then tried every 30 minutes, without using its attempts, for as long as that message, or its deletion, is in it, and `scooter status` shows runs paused or retried. Deleting the message on WhatsApp tells the agent that it was deleted, and the agent is still shown its text with the deletion, so deleting it is no way out; an email can't be deleted at all ([Failures](docs/architecture/run.md#failures)).
 - **A WhatsApp message that reaches wacli long after messages sent later**, more than 2 minutes, and whose webhook to the bridge was also lost, may never be stored. Catch-up lists wacli's store by the messages' own times, from where it had got to, less 2 minutes; your messages normally reach wacli in their order. It stays in WhatsApp and in wacli's own store ([Catch-up](docs/architecture/whatsapp.md#catch-up)).
 - **The image on arm64**, Docker Desktop, OrbStack, Colima and macOS have never been run.
-- **The native install and upgrade, as written here,** have never been run whole: the install's steps ran in a throwaway VM, as the plan the code was built by worded them, and the upgrade's one at a time. `sudo RESTORE_TARGET=… scooter restore` has never been run.
-- **A native bridge runs as root**, so that it can start wacli and the email reader as their own users: a flaw in it would expose the whole machine, not one container. Running it as its own user, with systemd starting the other two, is a possible later change.
+- **The bridge container runs as root**, so that it can start wacli and the email reader as their own users and read every folder for backups: a flaw in it would expose the bridge container and its mounted `/data` volume.
 
 ## Upgrading
 
 ```sh
-# Natively:
-sudo systemctl stop scooter-runner
-cd /opt/scooter && sudo git pull && sudo npm ci --omit=dev --ignore-scripts
-sudo git diff ORIG_HEAD HEAD -- config/    # what the upgrade changed in config/: merge it into /etc/scooter/config (below)
-sudo scooter setup                         # takes up a changed unit or command; your files stay
-sudo scooter build-image                   # from /etc/scooter/config/image/build.json, once merged
-sudo systemctl restart scooter-bridge scooter-runner
-
-# Docker:
 git pull                                   # changes ./config, or meets your edits there as a conflict to merge
 docker compose build
 docker compose stop runner && docker compose run --rm build-image
 docker compose up -d
 ```
 
-- **Natively, merge before `build-image`.** The runner and `build-image` read your copy of the config, `/etc/scooter/config`, which `git pull` doesn't change. So merge into it what the upgrade changed in the repository's `config/`, and `image/build.json` above all: it pins pi's version, and the new version's network policy is written for that pi. An image of an older pi can have its requests refused, which pauses runs as a setup error ([Failures](docs/architecture/run.md#failures)). If you never changed your `build.json`, copying it is the merge: `sudo cp /opt/scooter/config/image/build.json /etc/scooter/config/image/build.json`, which keeps your copy's owner and mode. The prompt and skills are yours to merge as you see fit (see [The agent's instructions](#the-agents-instructions)).
-- **`build-image` after each upgrade**, with the runner stopped, natively and in Docker: the image holds pi at its pinned version and Gondolin's own programs for the VM, and an upgrade can change either.
+- **`build-image` after each upgrade**, with the runner stopped: the image holds pi at its pinned version and Gondolin's own programs for the VM, and an upgrade can change either.
 
 ## Development
 
-The code and its tests run as an ordinary user, without `setup`: Node ≥ 22.19, git and `npm ci`. Switching users and setting owners is then skipped, with one warning. The runner commits with git, and its tests fail without it, rather than skip. The tests of `show` give Node the zone rules that ship with the runner through `ICU_TIMEZONE_FILES_DIR`, which Node's own builds take (`test/tools/icu-tz.test.mjs`). `DATA_DIR` and `CONFIG_DIR` point the services at folders of your own. How the code and its tests are written, and what "done" means, is in [AGENTS.md](AGENTS.md).
+The code and its tests run directly as an ordinary user: Node ≥ 22.19, git and `npm ci`. Switching users and setting owners is then skipped, with one warning. The runner commits with git, and its tests fail without it, rather than skip. The tests of `show` give Node the zone rules that ship with the runner through `ICU_TIMEZONE_FILES_DIR`, which Node's own builds take (`test/tools/icu-tz.test.mjs`). `DATA_DIR` and `CONFIG_DIR` point the services at folders of your own. How the code and its tests are written, and what "done" means, is in [AGENTS.md](AGENTS.md).
 
-**The suite** runs three ways. With wacli and restic installed, restic in the container too, every test runs in at least one of them, so only the three together check a change whole. A test that can't run where it is skips itself, and says why. Run one copy at a time: the test that runs `scooter bridge` as a process takes port 8787, and skips itself when the port is taken. The counts below were taken on 2026-12-06, on a machine with KVM, rootless Docker, and neither wacli nor restic installed.
+**The suite** runs in three configurations. With wacli and restic installed, restic in the container too, every test runs in at least one of them, so only the three together check a change whole. A test that can't run where it is skips itself, and says why. Run one copy at a time: the test that runs `scooter bridge` as a process takes port 8787, and skips itself when the port is taken. The counts below were taken on 2026-12-06, on a machine with KVM, rootless Docker, and neither wacli nor restic installed.
 
 - **Plain**, as an ordinary user:
   ```sh
   npm ci && npm test
   ```
-  It needs nothing more, but the tests of real programs need them on the `PATH`: wacli, restic, `mke2fs`, `systemd-analyze` and Docker. It skips the tests that need the VM image, root, or root with `SCOOTER_ROOT_TESTS=1`, and those of a program that isn't installed. Counted: 935 tests, 873 passed, 62 skipped: 43 for the image, 8 for root, 4 for root with `SCOOTER_ROOT_TESTS=1`, 4 for wacli and 3 for restic.
+  It needs nothing more, but the tests of real programs need them on the `PATH`: wacli, restic, `mke2fs`, and Docker. It skips the tests that need the VM image, root, or root with `SCOOTER_ROOT_TESTS=1`, and those of a program that isn't installed. Counted: 927 tests, 866 passed, 61 skipped: 43 for the image, 8 for root, 3 for root with `SCOOTER_ROOT_TESTS=1`, 4 for wacli and 3 for restic.
 - **With the VM image and KVM**, for the tests that boot VMs and run pi in them. They need QEMU, with `qemu-img`, `debugfs`, and an image built from `config/image/build.json`, which the first command builds with Docker or Podman, from the network. `sg kvm` gives the run the `kvm` group, so the VMs use KVM:
   ```sh
   node test/support/build-test-image.mjs ~/scooter-test-image
   SCOOTER_TEST_IMAGE=~/scooter-test-image sg kvm -c 'npm test'
   ```
-  It skips what the plain run skips but the image. Counted, with `GONDOLIN_CPU` as below: 937 tests, 918 passed, 19 skipped, the 8, 4, 4 and 3 above, in about 4 minutes. Without `sg kvm` the VMs run under emulation, many times slower.
+  It skips what the plain run skips but the image. Counted, with `GONDOLIN_CPU` as below: 929 tests, 911 passed, 18 skipped, the 8, 3, 4 and 3 above, in about 4 minutes. Without `sg kvm` the VMs run under emulation, many times slower.
 
   Where QEMU aborts as it starts a VM under KVM, with `PC_MACHINE: Object … is not an instance of type generic-pc-machine`, also set `GONDOLIN_CPU=max,sgx=off`:
   ```sh
   SCOOTER_TEST_IMAGE=~/scooter-test-image GONDOLIN_CPU=max,sgx=off sg kvm -c 'npm test'
   ```
   Ubuntu 24.04's QEMU 8.2.2 aborts so on a processor with SGX, such as an Intel i7-8665U, when it starts a `microvm` machine with `-cpu host` under KVM. That is what Gondolin 0.14.0 starts by default, and what the tests in `test/tools/vm.test.mjs` and `test/tools/pi.test.mjs` get: without the variable, all 23 of them fail. Gondolin takes QEMU's `-cpu` from `GONDOLIN_CPU`, and `max,sgx=off` starts under KVM and under emulation alike, where `host,sgx=off` fails the test that forces emulation. Scooter's own sandbox uses the `q35` machine ([The machine](docs/architecture/sandbox.md#the-machine)), and its tests passed with KVM without the variable.
-- **As root, in a container**, for what only root does: giving files away and running programs as other users, and, with `SCOOTER_ROOT_TESTS=1`, making users, as `setup`'s own test does. It needs Docker:
+- **As root, in a container**, for what only root does: giving files away and running programs as other users, and, with `SCOOTER_ROOT_TESTS=1`, creating temporary users in tests. It needs Docker:
   ```sh
   docker run --rm -e SCOOTER_ROOT_TESTS=1 -v "$PWD":/src -w /src node:24-trixie sh -c 'npm ci && npm test'
   ```
-  It skips the tests that need the image, those of what a user can't read or write, which root can anyway, and those of programs the container doesn't have. Counted, under rootless Docker: 935 tests, 855 passed, 80 skipped: 43 for the image, 21 for what root can do anyway, 4 for wacli, 4 for `mke2fs`, 4 for restic, 2 for the users `setup` makes, which `scooter bridge` run as a process needs as root, 1 for `systemd-analyze` and 1 for Docker.
+  It skips the tests that need the image, those of what a user can't read or write, which root can anyway, and those of programs the container doesn't have. Counted, under rootless Docker: 927 tests, 849 passed, 78 skipped: 43 for the image, 20 for what root can do anyway, 4 for wacli, 4 for `mke2fs`, 4 for restic, 2 for Scooter's users, which `scooter bridge` run as a process needs as root, and 1 for Docker.
 
 **The zone rules** the agent's VM converts times with ship in `src/runner/vm/icu-tz/`, for one release of the tz database, which `release.txt` names. To update them to a newer one, replace the four files and `release.txt` as [Updating them](docs/architecture/agent.md#updating-them) says, and run the suite.
 
@@ -569,4 +470,4 @@ Some things can only be checked with your phone, your accounts and your keys. Se
 - [ ] WhatsApp after downtime: stop the bridge for a few minutes, send messages meanwhile, start it again, and check that each is stored once, in its order, and handled. This is catch-up with the real wacli ([Catch-up](docs/architecture/whatsapp.md#catch-up)): how wacli stores and lists your chat after downtime; that the bot's own rows carry the time they were sent; and, if your messages come from an `@lid` ID, that each chat is listed from its own place. Look at `wacli messages changes` then too, which could close the case catch-up leaves (see [Known limits](#known-limits)).
 - [ ] Email: IDLE with the app password, over TLS; the `Authentication-Results` header and its `dmarc=` result, as `email-check` shows them; your own mail passes DMARC; a forwarded booking and an audio attachment are parsed.
 - [ ] A backup to the real bucket, and a restore of it into an empty folder; and that the restore has no `bridge/status/`, which `--exclude` leaves out.
-- [ ] `sudo scooter status` on the installed machine, with the bridge running and with it stopped.
+- [ ] `docker compose run --rm bridge status` on the installed machine, with the bridge running and with it stopped.

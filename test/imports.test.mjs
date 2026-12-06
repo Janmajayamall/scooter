@@ -133,7 +133,7 @@ test('imports: each library is imported in one place', () => {
   assert.match(violations({ 'src/bridge/channels/email.mjs': "import PostalMime from 'postal-mime'" })[0], /postal-mime may not be imported here/)
   assert.match(violations({ 'src/bridge/channels/email.mjs': "import { ImapFlow } from 'imapflow'" })[0], /imapflow may not be imported here/)
   assert.match(violations({ 'src/bridge/main.mjs': "import yaml from 'yaml'" })[0], /yaml may not be imported here/)
-  assert.match(violations({ 'src/ops/setup.mjs': "import { VM } from '@earendil-works/gondolin/internal'" })[0], /gondolin may not be imported here/)
+  assert.match(violations({ 'src/ops/layout.mjs': "import { VM } from '@earendil-works/gondolin/internal'" })[0], /gondolin may not be imported here/)
   // Nothing beyond the four, and Node's own modules by their `node:` names.
   assert.match(violations({ 'src/bridge/main.mjs': "import express from 'express'" })[0], /neither a node: module nor one of the four libraries/)
   assert.match(violations({ 'src/bridge/main.mjs': "import fs from 'fs'" })[0], /neither a node: module/)

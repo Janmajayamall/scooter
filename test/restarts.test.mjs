@@ -1,7 +1,7 @@
-// The runner's own waits between its starts (`src/runner/restarts.mjs`): where its service
-// manager doesn't wait, as Docker's doesn't, a fault that stays after pi has run must not run pi
-// more often than the native unit's waits allow. Docker is played here by starting the
-// runner again at once, each time it stops on its own.
+// The runner's own waits between its starts (`src/runner/restarts.mjs`): Docker's restart policy
+// restarts a container that ran longer than 10 seconds at once, so a fault that stays after pi has
+// run must not run pi more often than `RUNNER_RESTART_WAITS` allows. Docker is played here by
+// starting the runner again at once, each time it stops on its own.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -10,7 +10,7 @@ import { limits } from '../src/common/limits.mjs'
 import { readRunnerStatus } from '../src/common/runnerstatus.mjs'
 import { isoSeconds, parseIsoSeconds } from '../src/common/time.mjs'
 import { startRunner } from '../src/runner/main.mjs'
-import { keepsRestartWaits, restartNotice, restartUntil, restartWait, stopReason } from '../src/runner/restarts.mjs'
+import { restartNotice, restartUntil, restartWait, stopReason } from '../src/runner/restarts.mjs'
 import { fillerLines, line, writeDatastore } from './support/runner.mjs'
 import { MINUTE, SECOND, outboxOf, prepareTestRunner } from './support/test-runner.mjs'
 import { atEnd } from './support/tmp.mjs'
@@ -18,7 +18,7 @@ import { atEnd } from './support/tmp.mjs'
 const START = '2026-11-09T15:50:30Z'
 const HANDLED = { cursor: 1041, retry: [], failed: [], scheduled: {}, lastRun: null }
 
-test('restarts: the waits are the native unit\'s, from the stop, and the reason is the error\'s code or name', () => {
+test("restarts: the waits from the stop, and the reason is the error's code or name", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 50].map(restartWait), [0, MINUTE, limits.RUNNER_RESTART_WAITS[1], 30 * MINUTE, 30 * MINUTE, 30 * MINUTE])
   assert.ok(limits.RUNNER_RESTART_WAITS[1] > 5 * MINUTE && limits.RUNNER_RESTART_WAITS[1] < 6 * MINUTE)
   const at = Date.parse('2026-11-09T15:00:00Z')
@@ -35,12 +35,6 @@ test('restarts: the waits are the native unit\'s, from the stop, and the reason 
     by: 'runner',
     text: '⚠️ I stopped on an error (ENOSPC), so I wait until 20:31 before I go on, and longer if it happens again. Restarting the runner ends the wait.',
   })
-})
-
-test('restarts: the runner keeps its own waits unless its environment says systemd keeps them, as the native unit does', () => {
-  assert.equal(keepsRestartWaits({}), true)
-  assert.equal(keepsRestartWaits({ SCOOTER_RESTART_WAITS: '' }), true)
-  assert.equal(keepsRestartWaits({ SCOOTER_RESTART_WAITS: 'systemd' }), false)
 })
 
 // A runner whose batch, #1042, meets a fault that stays once pi has run: the outbox can't be
@@ -183,7 +177,7 @@ test('restarts: a stop asked for ends the waiting, and a run recorded makes the 
   assert.equal(control.notices.length, 1)
 })
 
-test('restarts: where systemd keeps the waits, the runner keeps none and writes nothing; and one that can\'t record its start runs nothing', async t => {
+test("restarts: with restartWaits off, the runner keeps none and writes nothing; and one that can't record its start runs nothing", async t => {
   const context = faulty(t)
   const { paths, control } = context
   let runner = await control.start({ restartWaits: false })

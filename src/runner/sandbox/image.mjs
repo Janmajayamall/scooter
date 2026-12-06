@@ -3,8 +3,9 @@
 //
 // `scooter build-image` builds the image from `config/image/build.json` into `runner/image/`:
 // - **Who builds.** Gondolin's builder runs the build's install commands in a chroot, which needs
-//   root. As root, it builds natively. Otherwise it uses Gondolin's container build when
-//   Docker or Podman is there, and otherwise stops, saying which of the two it needs.
+//   root. As root (as in the privileged `build-image` container), it runs Gondolin's chroot build
+//   directly (`{ native: true }`). Otherwise it uses Gondolin's container build when Docker or
+//   Podman is there (for local development), and otherwise stops, saying what is needed.
 // - **What runs as root.** pi is installed with `npm install --ignore-scripts`, and the build's
 //   commands never run pi or anything else npm installed. pi's installed version is read from its
 //   `package.json`, out of the finished image's file system with `debugfs`, which runs nothing in
@@ -14,8 +15,8 @@
 //   `packages.txt` the versions of the Alpine packages in it, since they change within a release.
 // - **One at a time, and not under a running runner.** It holds `runner/runner.sock` while it
 //   builds, so a runner can't start meanwhile, and it can't start while one runs.
-// - **Where it builds.** In `.image-build/`, beside `runner/` in the data folder, which natively
-//   only root can write, not in the runner's own folder: the image is built, recorded and given to
+// - **Where it builds.** In `.image-build/`, beside `runner/` in the data folder, which only
+//   root can write, not in the runner's own folder: the image is built, recorded and given to
 //   the runner's user there, and renamed into `runner/image/` once it is complete.
 //
 // At startup the runner refuses to run when the image is missing, was built for another pi version
@@ -30,7 +31,7 @@ import { RUNNER_SOCKET_HOLDERS, holdInstance } from '../../common/instance.mjs'
 import { limits } from '../../common/limits.mjs'
 import { createLog, errorFields } from '../../common/log.mjs'
 import { makePaths } from '../../common/paths.mjs'
-import { createProc, findProgram, inDocker } from '../../common/proc.mjs'
+import { createProc, findProgram } from '../../common/proc.mjs'
 import { SettingsError, loadFolders } from '../../common/settings.mjs'
 import { isoSeconds, systemClock } from '../../common/time.mjs'
 import { SandboxSetupError } from './index.mjs'
@@ -248,7 +249,7 @@ function checkRecord(record) {
 // it knows `timeZone`, the zone pi runs in. Returns `{ dir, builtAt }`. Throws an `ImageError` that
 // says what to do.
 export function checkImage({ dir, pinned, timeZone, arch = machineArch() }) {
-  const build = 'scooter build-image (natively, as root: sudo scooter build-image)'
+  const build = 'docker compose run --rm build-image'
   let manifest
   try {
     manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
@@ -393,18 +394,15 @@ async function fetchApkIndexes({ repositories, arch, fetch, clock }) {
 // ---------------------------------------------------------------------------------------------
 // Building
 
-// How to build: natively as root, or else in a container when Docker or Podman is
-// there. Returns `{ native: true }` or `{ native: false, runtime }`. Throws an `ImageError` that
-// says what is needed: in Docker, the container `docker compose run --rm build-image` makes, as root
-// with the privileges a chroot needs.
-export function buildMethod({ isRoot, find = findProgram, docker = inDocker() }) {
+// How to build: directly via Gondolin's chroot build as root (used inside the privileged
+// `build-image` Docker container), or else in a container when Docker or Podman is there (for
+// local development). Returns `{ native: true }` or `{ native: false, runtime }`. Throws an
+// `ImageError` saying to use the `build-image` container otherwise.
+export function buildMethod({ isRoot, find = findProgram }) {
   if (isRoot) return { native: true }
   for (const runtime of ['docker', 'podman']) if (find(runtime) !== null) return { native: false, runtime }
-  if (docker) {
-    throw new ImageError("in Docker, build-image runs in a container of its own, as root, with the privileges Gondolin's builder needs for its chroot: docker compose run --rm build-image")
-  }
   throw new ImageError(
-    "build-image needs root, to build natively, or Docker or Podman, to build in a container: Gondolin's builder runs the build's commands in a chroot, which only root can make",
+    "build-image runs in a privileged container of its own: docker compose run --rm build-image (outside Docker, it needs root or Docker/Podman because Gondolin's builder runs install commands in a chroot)",
   )
 }
 
@@ -414,15 +412,15 @@ function imageReader(proc) {
   return dir => recordImage(dir, { proc })
 }
 
-// As root, `build-image` builds in the data folder, so the data folder must be root's, and
-// writable by root alone: otherwise another user could put a link in the place of the folder it
-// builds in. Natively it is `/var/lib/scooter`, which `setup` makes.
+// As root (in the `build-image` container), `build-image` builds in the data folder, so the data
+// folder must be root's, and writable by root alone: otherwise another user could put a link in
+// the place of the folder it builds in.
 function checkDataFolder(dataDir) {
   let stat
   try {
     stat = fs.statSync(dataDir)
   } catch (error) {
-    throw new ImageError(`${dataDir} can't be looked at (${error.code ?? error.name}): run scooter setup first`)
+    throw new ImageError(`${dataDir} can't be looked at (${error.code ?? error.name}): check that the data folder exists (in Docker, use the named data volume)`)
   }
   if (!stat.isDirectory() || stat.uid !== 0 || (stat.mode & 0o022) !== 0) {
     throw new ImageError(`${dataDir} must be a folder of root's that only root can write, since build-image builds the image in it as root`)
@@ -474,8 +472,7 @@ function openStaging(paths, isRoot) {
 }
 
 // Runs `step`, which writes in `dir`, and returns what it returns. A user who may not write there
-// gets an error that says who builds the image, with exit code 2: that is every user but
-// root on a native install, `scooter-runner` among them. Any other error is passed on.
+// gets an error that says how to build the image, with exit code 2. Any other error is passed on.
 function canWrite(dir, step) {
   try {
     return step()
@@ -487,7 +484,7 @@ function canWrite(dir, step) {
 
 const refusedWriting = error => ['EACCES', 'EPERM', 'EROFS'].includes(error?.code)
 const cantWrite = (dir, error) =>
-  new ImageError(`build-image can't write in ${dir} (${error.code}): on a native install it runs as root, as sudo scooter build-image; otherwise, as a user who can write the data folder`)
+  new ImageError(`build-image can't write in ${dir} (${error.code}): run docker compose run --rm build-image, or run as a user who can write the data folder`)
 
 // The names in `paths.imageStaging`: the image being built, and the old one once it is set aside.
 const STAGED_IMAGE = 'image'
@@ -498,7 +495,7 @@ const STAGED_OLD = 'old'
 // for tests. Returns the record.
 //
 // The image is built, recorded and given to the runner's user in `paths.imageStaging`, beside the
-// runner's folder, which natively only root can write. The runner's user owns `runner/`, and
+// runner's folder, which only root can write. The runner's user owns `runner/`, and
 // could put a link where the image is built, or in an image's place, at any moment: root would
 // then write into, give away or remove what the link leads to. So, in the runner's folder,
 // `build-image` holds its socket and makes two renames, the old image out to the staging folder
@@ -510,7 +507,7 @@ export async function buildImage({ paths, proc, log, clock = systemClock, isRoot
   const method = buildMethod({ isRoot })
   readImage ??= imageReader(proc)
   if (!fs.existsSync(paths.runner)) {
-    if (isRoot) throw new ImageError(`${paths.runner} doesn't exist: run scooter setup first`)
+    if (isRoot) throw new ImageError(`${paths.runner} doesn't exist: use the named data volume from the image, or create the data folder's layout first`)
     canWrite(paths.runner, () => ensureDir(paths.runner, { mode: 0o700 }))
   }
   if (isRoot) checkDataFolder(paths.dataDir)
@@ -543,7 +540,7 @@ export async function buildImage({ paths, proc, log, clock = systemClock, isRoot
     writeFileAtomic(path.join(fresh, IMAGE_RECORD), `${JSON.stringify(found.record, null, 2)}\n`, { mode: 0o644 })
     const bytes = fs.readdirSync(fresh).reduce((sum, name) => sum + fs.lstatSync(path.join(fresh, name)).size, 0)
 
-    // Natively the image is root's: it goes to the runner's user, who boots it, while it is
+    // Built as root, the image is root's: it goes to the runner's user, who boots it, while it is
     // still where only root can reach it.
     const owner = isRoot ? await proc.lookupUser('scooter-runner') : null
     if (owner) {
@@ -578,7 +575,8 @@ export async function buildImage({ paths, proc, log, clock = systemClock, isRoot
   }
 }
 
-// `scooter build-image`: builds the VM image, as root natively or in a container. It reads
+// `scooter build-image`: builds the VM image, directly as root (in the `build-image` container) or
+// in a container (for local development). It reads
 // only `DATA_DIR` and `CONFIG_DIR`, from `runner.env` or the environment: it needs neither the key
 // nor any other setting. Exits with 2 when it can't start for how it was called or configured,
 // and with 1 when the build fails.

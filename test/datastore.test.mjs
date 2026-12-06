@@ -1143,13 +1143,13 @@ test('datastore: as root, everything belongs to root and the runner\'s group, an
   }
 })
 
-test('datastore: as root, the group is found by the name setup gives it', { skip: skipUnlessUsers }, async t => {
+test('datastore: as root, the group is found by the name Scooter gives it', { skip: skipUnlessUsers }, async t => {
   const { open, root, dir } = setup(t)
   fs.chmodSync(root, 0o755)
   const { log } = createTestLog()
   const proc = createProc({ log })
   const env = { PATH: process.env.PATH }
-  // `setup` creates this user. Nothing here depends on its number.
+  // The Docker image defines this user. Nothing here depends on its number.
   const add = await proc.run('useradd', ['--system', '--user-group', '--shell', '/usr/sbin/nologin', 'scooter-runner'], { env })
   assert.equal(add.code, 0, add.stderr)
   atEnd(t, () => proc.run('userdel', ['scooter-runner'], { env }))
@@ -1161,7 +1161,7 @@ test('datastore: as root, the group is found by the name setup gives it', { skip
     const stat = fs.statSync(target)
     assert.deepEqual({ uid: stat.uid, gid: stat.gid }, { uid: 0, gid: runner.gid }, target)
   }
-  // The user setup made can read it, by its group.
+  // The runner user can read it, by its group.
   const read = await proc.run(process.execPath, ['-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(path.join(dir, '2026/11/09/log.jsonl'))}, 'utf8'))`], { user: runner })
   assert.match(read.stdout, /"text":"coffee 150"/)
 })

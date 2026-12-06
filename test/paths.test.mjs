@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { dayOfDate, makePaths } from '../src/common/paths.mjs'
 
-test('paths: the data folder\'s folders, as they are in Docker', () => {
+test("paths: the data folder's folders, at their defaults", () => {
   const paths = makePaths({ dataDir: '/data', configDir: '/config' })
   const lifelog = Object.fromEntries(
     Object.entries(paths).map(([name, value]) => [name, typeof value === 'function' ? value(name.startsWith('agent') ? 'lifelog' : name === 'networkLog' ? '2026-11-09' : '2026/11/09') : value]),
@@ -71,14 +71,13 @@ test('paths: the data folder\'s folders, as they are in Docker', () => {
 })
 
 test('paths: everything follows DATA_DIR and CONFIG_DIR', () => {
-  // Natively the data is in /var/lib/scooter and the config in /etc/scooter/config.
-  const paths = makePaths({ dataDir: '/var/lib/scooter', configDir: '/etc/scooter/config' })
+  const paths = makePaths({ dataDir: '/srv/scooter/data', configDir: '/srv/scooter/config' })
   for (const [name, value] of Object.entries(paths)) {
     const resolved = typeof value === 'function' ? value('x') : value
-    const root = ['config', 'configDir', 'agentsYaml', 'imageBuild'].includes(name) ? '/etc/scooter/config' : '/var/lib/scooter'
+    const root = ['config', 'configDir', 'agentsYaml', 'imageBuild'].includes(name) ? '/srv/scooter/config' : '/srv/scooter/data'
     assert.ok(resolved === root || resolved.startsWith(`${root}/`), `${name}: ${resolved}`)
   }
-  assert.equal(paths.dayLog('2026/11/09'), '/var/lib/scooter/datastore/2026/11/09/log.jsonl')
+  assert.equal(paths.dayLog('2026/11/09'), '/srv/scooter/data/datastore/2026/11/09/log.jsonl')
 })
 
 test('paths: a day folder is named after a UTC date', () => {

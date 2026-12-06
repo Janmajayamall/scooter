@@ -237,9 +237,9 @@ test('proc: as root, a user is looked up by name', { skip: skipUnlessRoot }, asy
   await assert.rejects(proc.lookupUser('root; id'), /not a user name/)
 })
 
-test('proc: as root, a user that setup would create is found', { skip: skipUnlessUsers }, async () => {
+test('proc: as root, a system user is found', { skip: skipUnlessUsers }, async () => {
   const { proc } = setup()
-  // What `setup` does for each of Scooter's users: a system user without a login shell.
+  // As the Docker image defines each of Scooter's users: a system user without a login shell.
   const add = await proc.run('useradd', ['--system', '--user-group', '--shell', '/usr/sbin/nologin', 'scooter-test-user'], {
     env: { PATH: process.env.PATH },
   })

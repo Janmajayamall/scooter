@@ -599,8 +599,8 @@ export function createWhatsApp({ settings, paths, proc, log, clock = systemClock
     // Starts the webhook server, then sync once wacli is paired, then catch-up.
     async start(onRecord) {
       if (running) throw new Error('the WhatsApp channel is already started')
-      // wacli reads and writes only its own folder. A native install makes these folders in
-      // `setup`; here they are made if they're missing, as in development.
+      // wacli reads and writes only its own folder. The Docker image makes these folders;
+      // here they are made if they're missing, as in development.
       ensureWacliFolders(paths, user)
       clearStaging()
       const secret = crypto.randomBytes(32).toString('hex')

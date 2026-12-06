@@ -63,7 +63,7 @@ export async function startBridge({ settings, clock = systemClock, log = createL
   const storeOwner = runnerUser ? { uid: 0, gid: runnerUser.gid } : null
 
   // The data folder holds only Scooter's own folders, each with its owner and mode, and every service
-  // user passes through it to reach its own. `setup` makes it natively; this is for
+  // user passes through it to reach its own. The Docker image makes it; this is for
   // development.
   ensureDir(paths.dataDir, { mode: 0o755 })
   ensureDir(paths.bridge, { mode: 0o700 })

@@ -1,7 +1,7 @@
 // Starts a VM, prints the process ID of its QEMU, and waits to be killed.
 //
 // The test of what a killed runner leaves behind runs this as a process of its own, in its own
-// process group, the way a service manager would run the runner.
+// process group, the way tini in the container runs the runner.
 
 import { VM, createHttpHooks } from '@earendil-works/gondolin'
 

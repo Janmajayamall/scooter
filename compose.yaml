@@ -1,6 +1,7 @@
 # Scooter in Docker Compose: one image, two services, and no published port.
 #
-#   cp bridge.env.example bridge.env && cp runner.env.example runner.env    then fill them in
+#   cp bridge.env.example bridge.env && cp runner.env.example runner.env
+#   chmod 600 bridge.env runner.env              then fill them in
 #   docker compose build
 #   docker compose run --rm build-image          the VM image pi runs in, into the data volume
 #   docker compose up -d
@@ -11,8 +12,8 @@
 # stopped.
 #
 # - **The data.** One volume, `data`, holds the whole data folder, at /data in every container.
-#   A new volume starts as a copy of the image's /data, whose folders have the same owners and modes
-#   as natively, and those keep each user out of the others' folders: the runner, as
+#   A new volume starts as a copy of the image's /data, whose folders have the owners and modes
+#   defined in src/ops/layout.mjs, and those keep each user out of the others' folders: the runner, as
 #   scooter-runner, reads the datastore and can't read the bridge's, wacli's or the email reader's
 #   folders. `build-image` builds beside runner/ in the same volume, and renames the image in.
 # - **The config** is the repository's ./config, read-only, which only the runner and build-image
@@ -47,7 +48,7 @@ x-scooter: &scooter
     CONFIG_DIR: /config
 
 services:
-  # Runs as root, as natively, and starts wacli and the email reader as their own users. Its
+  # Runs as root, and starts wacli and the email reader as their own users. Its
   # hostname is the same from one container to the next, so restic knows a lock it left.
   bridge:
     <<: *scooter
@@ -73,8 +74,8 @@ services:
 
   # `docker compose run --rm build-image`, after installing and after each upgrade, with the
   # runner stopped. As root, Gondolin's builder makes a chroot with /proc and /dev mounted
-  # in it, which a container may do only when privileged: under rootful Docker that is root on the
-  # host, as a native build is.
+  # in it, which a container may do only when privileged: under rootful Docker that has root
+  # privileges on the host.
   build-image:
     <<: *scooter
     profiles: [build-image]

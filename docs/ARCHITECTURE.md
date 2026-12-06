@@ -74,7 +74,7 @@ Each component, its document, and its files. Every file under `src/` belongs to 
 | The network policy | [network-policy.md](architecture/network-policy.md) | `src/runner/sandbox/policy.mjs`, `src/runner/sandbox/netlog.mjs`, `src/common/netlog.mjs` |
 | The agent and its instructions | [agent.md](architecture/agent.md) | `src/runner/vm/skills/scooter/SKILL.md`, `src/runner/vm/bin/show.mjs`, `src/runner/vm/bin/send.mjs`, `src/runner/vm/bin/mark.mjs`, `src/runner/vm/icu-tz/zoneinfo64.res`, `src/runner/vm/icu-tz/metaZones.res`, `src/runner/vm/icu-tz/timezoneTypes.res`, `src/runner/vm/icu-tz/windowsZones.res`, `src/runner/vm/icu-tz/release.txt`, `src/runner/vm/icu-tz/LICENSE`, `src/runner/vm/icu-tz/README.md`, `config/prompts/lifelog.md`, `config/skills/expenses/SKILL.md`, `config/skills/flights/SKILL.md`, `config/skills/meals/SKILL.md`, `config/skills/people/SKILL.md`, `config/skills/runs/SKILL.md`, `config/skills/stays/SKILL.md` |
 | Configuration and the CLI | [configuration.md](architecture/configuration.md) | `src/cli.mjs`, `src/common/settings.mjs`, `src/common/limits.mjs`, `src/runner/config.mjs`, `config/agents.yaml`, `bridge.env.example`, `runner.env.example` |
-| Install, native and Docker | [install.md](architecture/install.md) | `src/ops/setup.mjs`, `src/ops/doctor.mjs`, `deploy/systemd/scooter-bridge.service`, `deploy/systemd/scooter-runner.service`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `compose.kvm.yaml`, `compose.kvm-rootless.yaml` |
+| Install and Docker | [install.md](architecture/install.md) | `src/ops/layout.mjs`, `src/ops/doctor.mjs`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `compose.kvm.yaml`, `compose.kvm-rootless.yaml` |
 
 The exchange, the folder the two services coordinate through, is a component of its own, since both services follow its two contracts. The runner is two components, its planner and service, and a run with the agent's folder, which the runner owns and is the only committer of: one document would be too long to read whole. `src/common/` is split by what each file defines: a format goes with the component that owns the contract, and what belongs to no side is shared code.
 
@@ -97,22 +97,21 @@ The exchange, the folder the two services coordinate through, is a component of 
 
 | Process | User | Started by | Can reach |
 |---|---|---|---|
-| Bridge | root | systemd, or Docker | Every data folder, being root |
+| Bridge | root | Docker | Every data folder, being root |
 | wacli | `scooter-wacli` | the bridge | `wacli/` |
 | Email reader | `scooter-mail` | the bridge | `mail/` |
 | restic | root | the bridge | The folders it backs up |
-| Runner | `scooter-runner`, with the `kvm` group where it is given | systemd, or Docker | `agents/`, `exchange/`, `runner/`; `datastore/` and `config/` read-only |
+| Runner | `scooter-runner`, with the `kvm` group where it is given | Docker | `agents/`, `exchange/`, `runner/`; `datastore/` and `config/` read-only |
 | QEMU | `scooter-runner` | the runner, through Gondolin | What the runner shows the VM |
 | pi | the VM's own root | the runner | What the runner shows the VM, and changes only what `writes` names, its session, and what `send` and `mark` write |
 
 Scooter has four users: root for the bridge, `scooter-wacli`, `scooter-runner` and `scooter-mail`. The prefix keeps them apart from accounts a system already has: Debian and Ubuntu ship a `mail` user (uid 8 on Ubuntu 24.04, whose group can write the system's mail spool, `/var/mail`), and Debian 12's and Alpine 3.24's images have one too; the `node:24-trixie-slim` image wasn't pulled to check, but Debian's base system defines the account. Sharing an account would share its files and its environment.
-- Natively, `setup` makes them as system users, which the system numbers, and everything refers to them by name ([setup](architecture/install.md#setup)).
-- In Docker, the image gives them the uids 10001, 10002 and 10003, so the data volume's files are theirs in every container. The runner runs as `scooter-runner` in every Docker setup, rootless Docker included.
-- Natively, `scooter-runner` is also in the `kvm` group. How it reaches `/dev/kvm` in Docker is in [KVM](architecture/install.md#kvm).
+- The Docker image defines them as system users at fixed uids 10001, 10002 and 10003 (`USERS` in `src/ops/layout.mjs`), so the data volume's files are theirs in every container. The runner runs as `scooter-runner` in every Docker setup, rootless Docker included.
+- How `scooter-runner` reaches `/dev/kvm` under rootful and rootless Docker is in [KVM](architecture/install.md#kvm).
 
 ### Folders and their owners
 
-Paths are under the data folder: `DATA_DIR`, `/var/lib/scooter` in a native install and `/data` in Docker. The config folder is `CONFIG_DIR`.
+Paths are under the data folder: `DATA_DIR`, `/data` in Docker. The config folder is `CONFIG_DIR`, `/config` in Docker.
 
 | Folder | Owner and mode | Bridge | Runner | pi | wacli | Email reader |
 |---|---|---|---|---|---|---|
@@ -123,13 +122,13 @@ Paths are under the data folder: `DATA_DIR`, `/var/lib/scooter` in a native inst
 | `bridge` | root, 0700 | writes | no | no | no | no |
 | `wacli` | `scooter-wacli`, 0700 | copies media out of `staging/` | no | no | writes | no |
 | `mail` | `scooter-mail`, 0700 | takes spool folders | no | no | no | writes |
-| `config` | root, group `scooter-runner`; folders 0750, files 0640 | no | reads | sees only the run's copy | no | no |
+| `config` | read-only bind mount of `./config`, readable by `scooter-runner` | no | reads | sees only the run's copy | no | no |
 
-What each holds: `datastore`, the log and its attachments; `agents`, one folder per agent ([The agent's folder](architecture/run.md#the-agents-folder)); `exchange`, `outbox/` and `locks/`; `runner`, the network log, the VM image, `status.json`, `restarts.json`, the runner's socket, and the runner's home and temporary folder; `bridge`, the bridge's state, its `status.json` in a folder of its own, `status/`, its socket, its own outbox, its sending files, `incoming/` and restic's cache; `wacli`, the WhatsApp session and wacli's message store; `mail`, the email reader's position and its spool; `config`, `agents.yaml`, the prompt, the skills and the VM image's build file, in Docker a read-only bind mount of `./config`.
+What each holds: `datastore`, the log and its attachments; `agents`, one folder per agent ([The agent's folder](architecture/run.md#the-agents-folder)); `exchange`, `outbox/` and `locks/`; `runner`, the network log, the VM image, `status.json`, `restarts.json`, the runner's socket, and the runner's home and temporary folder; `bridge`, the bridge's state, its `status.json` in a folder of its own, `status/`, its socket, its own outbox, its sending files, `incoming/` and restic's cache; `wacli`, the WhatsApp session and wacli's message store; `mail`, the email reader's position and its spool; `config`, `agents.yaml`, the prompt, the skills and the VM image's build file, a read-only bind mount of `./config`.
 
-The data folder itself is root's, 0755: every service user passes through it to reach its own. Each service's environment holds only its own settings, and each reads only its own env file ([Secrets](#secrets)). The folders are passive: nothing in them runs. pi sees only what the runner shows its VM: what the agent's `reads` and `writes` name, which the owner may set to name any of these folders ([agents.yaml](architecture/configuration.md#agentsyaml)), and the table gives what the default names.
+The data folder itself is root's, 0755: every service user passes through it to reach its own. Each service gets only its own settings from its own env file ([Secrets](#secrets)). The folders are passive: nothing in them runs. pi sees only what the runner shows its VM: what the agent's `reads` and `writes` name, which the owner may set to name any of these folders ([agents.yaml](architecture/configuration.md#agentsyaml)), and the table gives what the default names.
 
-**In Docker** one named volume holds the whole data folder, at `/data` in every container, so that `build-image` and `restore` work in it as natively, and the bridge reaches `runner/runner.sock`. What each service reads and writes is then kept by the owners and modes above, as natively, and a new volume starts as a copy of the image's `/data`, whose folders have them. *Cost:* read-only mounts were a second wall, and are gone: the bridge, as root, could write `runner/`, which it only reads, as it can natively, and the runner's container sees the names of the bridge's, wacli's and the email reader's folders, not what they hold.
+**One named volume** holds the whole data folder, at `/data` in every container, so that `build-image` and `restore` work on it and the bridge reaches `runner/runner.sock`. What each service reads and writes is kept by the owners and modes above, and a new volume starts as a copy of the image's `/data`, whose folders have them (`dataFolders` in `src/ops/layout.mjs`). *Cost:* read-only mounts were a second wall, and are gone: the bridge, as root, could write `runner/`, which it only reads, and the runner's container sees the names of the bridge's, wacli's and the email reader's folders, not what they hold.
 
 ### Folders other users control
 
@@ -140,13 +139,13 @@ The bridge, as root, takes what it needs out of three folders other users contro
 - **It removes only the names it gives or expects there**, each unlinked, and a folder only once that empties it. It leaves the rest, and logs it: what it doesn't know, what isn't a folder, and a folder holding anything else. It never removes what that user couldn't remove itself. *Why:* the review of the email channel made `mail/spool` a link to the data folder, and the bridge, removing everything under it as root, deleted `agents`, `bridge` and `datastore` within three looks.
 - **What it leaves there stays** until that user removes it; a well-behaved email reader, wacli or runner leaves nothing of the kind.
 - **It writes nothing in them**, but `backup.lock` in `exchange/locks/`, which the runner must see where it looks ([The locks](architecture/exchange.md#the-locks)). Its sending files, and its own entries, are in `bridge/` ([Sending an entry](architecture/delivery.md#sending-an-entry)).
-- **Where root makes a folder in a folder another user owns**, as `setup` and the bridge make wacli's, it sets the folder's owner and mode through what it opened, which follows no link (`settleFolder`). *Why:* the folder's owner could rename what root made and put a link in its place between the making and the `chmod` and `chown`, and be given whatever the link led to, `/etc/shadow` among them.
+- **Where root makes a folder in a folder another user owns**, as the bridge makes missing folders in wacli's or mail's, it sets the folder's owner and mode through what it opened, which follows no link (`settleFolder`). *Why:* the folder's owner could rename what root made and put a link in its place between the making and the `chmod` and `chown`, and be given whatever the link led to, `/etc/shadow` among them.
 
 *Cost, accepted:* Node has no calls relative to a folder it has open (`openat`, `unlinkat`), so a user who controls one of these folders can swap a link in between the bridge's check of it and its use. Such a swap reaches only files with the names the bridge removes there, which nothing else of Scooter's or the system's has, and empty folders, which are all a folder's removal takes; and where the bridge makes `backup.lock`, under that name. Only the runner's user controls `exchange/`, and an escape from pi's VM is needed to reach it.
 
-`scooter status`, as root on a native install, also reads in folders the runner's user controls: `runner/status.json`, an agent's `state.json` and the jobs' files of `scooter backfill`, and the network log's days, in `agents/`, `agents/<name>/`, `agents/<name>/jobs/` and `runner/log/`. It keeps the first two rules. The first without the check of the owner: it uses each of those folders only while it is a folder and not a link. The second but for a day of the log, which it reads as a stream, opened without following a link and only if it is a regular file. It writes and removes nothing there. A link swapped in between its check and its read reaches only a file named `state.json`, `<ID>.json` or a day of the log, and shows only what passes the check of an agent's state, of a job's file or of the log's lines ([scooter status](architecture/bridge.md#scooter-status), [The job's file](architecture/backfill.md#the-jobs-file)).
+`scooter status`, running as root in the bridge container, also reads in folders the runner's user controls: `runner/status.json`, an agent's `state.json` and the jobs' files of `scooter backfill`, and the network log's days, in `agents/`, `agents/<name>/`, `agents/<name>/jobs/` and `runner/log/`. It keeps the first two rules. The first without the check of the owner: it uses each of those folders only while it is a folder and not a link. The second but for a day of the log, which it reads as a stream, opened without following a link and only if it is a regular file. It writes and removes nothing there. A link swapped in between its check and its read reaches only a file named `state.json`, `<ID>.json` or a day of the log, and shows only what passes the check of an agent's state, of a job's file or of the log's lines ([scooter status](architecture/bridge.md#scooter-status), [The job's file](architecture/backfill.md#the-jobs-file)).
 
-`build-image`, as root on a native install, also works beside a folder another user controls, the runner's: [build-image](architecture/sandbox.md#build-image).
+`build-image`, running as root in its container, also works beside a folder another user controls, the runner's: [build-image](architecture/sandbox.md#build-image).
 
 ### The network
 
@@ -171,7 +170,7 @@ The bridge, as root, takes what it needs out of three folders other users contro
 | OpenRouter key | `runner.env` | Gondolin's secret table in the runner; requests to `openrouter.ai` |
 | The policy's certificate authority key | the runner's home, under `runner/` | the runner |
 
-- The bridge reads `bridge.env` and the runner `runner.env`, each with only what its service needs, and neither reads the other's.
+- Compose passes `bridge.env` only to the bridge and `runner.env` only to the runner (and when `SCOOTER_ENV_DIR` is set in development, each reads only its own file), so neither sees the other's secrets.
 - Within the bridge, each program gets only its own settings: [wacli](architecture/whatsapp.md#running-wacli), [the email reader](architecture/email.md#the-email-reader) and [restic](architecture/backups.md#running-restic).
 - pi sees a placeholder where the key would be, which is worthless outside the runner.
 - No secret goes on a command line, where every user of the machine can read it, except the webhook secret ([Running wacli](architecture/whatsapp.md#running-wacli)).
@@ -210,7 +209,7 @@ src/cli.mjs ──▶ one side per CLI command
 src/bridge  ──▶ src/common          no third-party libraries
 src/runner  ──▶ src/common          yaml (config only), @earendil-works/gondolin (sandbox only)
 src/mail    ──▶ src/common (part)   imapflow, postal-mime
-src/ops     ──▶ src/common          setup and doctor
+src/ops     ──▶ src/common          layout and doctor
 ```
 
 The rules, which `test/imports.test.mjs` checks by reading every file under `src/` (`test/support/imports.mjs`):
@@ -254,7 +253,7 @@ These were settled with the owner. **Don't change any of them without asking the
 | Number of agents | One agent of `agents.yaml`, named `lifelog`. The config format allows more later; v2 refuses more than one. A job of `scooter backfill` can also run an agent given in a file, which writes only in its own folder and sends nothing, to try a prompt or a skill against history (issue 25, [Backfill](architecture/backfill.md)). |
 | Code | Node.js, ES modules. The runner uses `yaml` to read `agents.yaml`, and `@earendil-works/gondolin` to run pi in a VM, each pinned to an exact version. The email reader, which runs apart as its own user, uses `imapflow` and `postal-mime`. The bridge uses no third-party library. Tests use `node:test`. |
 | Platforms | Linux, on amd64 and arm64. pi's VMs run fast with KVM, and fall back to much slower emulation where it isn't available, such as in a container that can't open `/dev/kvm`. macOS comes later, and nothing is built or tested for it until then: Scooter is Linux-only for now. |
-| Deployment | The owner's choice: native systemd services, or Docker Compose with one image and two services (`bridge` and `runner`). Either way there are no published ports. |
+| Deployment | Docker Compose only: one image and two services (`bridge` and `runner`), with no published ports. |
 | Backups | restic 0.19.1 to an S3-compatible bucket (Cloudflare R2 or Backblaze B2), encrypted on the server before upload, nightly. Consistency comes from stopping the writers for the length of the backup, not from snapshots. |
 | Settings | Time zone, home currency, reply mode, model, the agent's internet access and how its VMs are accelerated are configurable. |
 | Internet | The agent has no internet access unless the owner turns it on (`AGENT_INTERNET=on`). Off, its VM can reach only OpenRouter's two chat endpoints. On, it can also reach public HTTPS websites. In both modes the runner refuses requests that would make OpenRouter fetch from the web for the agent, and logs every request: when, which host and path, and how many bytes each way, but not what was sent. |
@@ -361,13 +360,13 @@ The project's own names, each used one way in these documents.
 | The zone rules, or updating them | `src/runner/vm/icu-tz/`, `src/runner/vm/bin/show.mjs`, `src/runner/agentdir.mjs`, `src/runner/run.mjs` (`piEnv`), `src/runner/main.mjs`, `src/ops/doctor.mjs` | `test/tools/icu-tz.test.mjs`, `test/show.test.mjs`, `test/agentdir.test.mjs`, `test/runner.test.mjs`, `test/doctor.test.mjs`, `test/tools/vm.test.mjs`, `test/sandbox.test.mjs` | [The zone rules](architecture/agent.md#the-zone-rules), [Environment](architecture/sandbox.md#environment) |
 | pi's version | `config/image/build.json`, `src/runner/sandbox/policy.mjs`, `test/fixtures/pi-requests/` (`test/tools/capture-pi-requests.mjs`) | `test/tools/pi.test.mjs`, `test/tools/fixtures.test.mjs`, `test/policy.test.mjs`, `test/image.test.mjs` | [Facts about pi 1.5.2](architecture/agent.md#facts-about-pi-152), [What pi sends](architecture/network-policy.md#what-pi-sends), [The VM image](architecture/sandbox.md#the-vm-image) |
 | Gondolin's version | `package.json`, `src/runner/sandbox/` | `test/tools/vm.test.mjs`, `test/sandbox.test.mjs`, `test/policy.test.mjs` | [Facts about Gondolin 0.14.0](architecture/sandbox.md#facts-about-gondolin-0140), [Facts about Gondolin's network](architecture/network-policy.md#facts-about-gondolins-network) |
-| The native install or Docker | `src/ops/`, `deploy/systemd/`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `compose.kvm.yaml`, `compose.kvm-rootless.yaml` | `test/setup.test.mjs`, `test/doctor.test.mjs`, `test/units.test.mjs`, `test/docker.test.mjs` | [install](architecture/install.md), the [README](../README.md) |
+| Install, Docker, or doctor | `src/ops/`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `compose.kvm.yaml`, `compose.kvm-rootless.yaml` | `test/layout.test.mjs`, `test/doctor.test.mjs`, `test/docker.test.mjs` | [install](architecture/install.md), the [README](../README.md) |
 
 ## Deferred and out of scope
 
-**Deferred with macOS:** launchd daemons for the two services; Apple's hypervisor for pi's VMs (`AGENT_ACCEL=hvf`, which stays a known value and fails on Linux, as any accelerator that can't be used does); building the VM image on a Mac; a data folder such as `/usr/local/var/scooter` in `setup`; running under Docker Desktop, OrbStack or Colima, the `./config` bind mount included; and the test suite passing on a Mac. Notes for then:
+**Deferred with macOS:** Apple's hypervisor for pi's VMs (`AGENT_ACCEL=hvf`, which stays a known value and fails on Linux, as any accelerator that can't be used does); building the VM image on a Mac; running under Docker Desktop, OrbStack or Colima, the `./config` bind mount included; and the test suite passing on a Mac. Notes for then:
 - Scooter works only while the Mac is awake, so stop it from sleeping (System Settings › Energy, or `caffeinate -s`). Catch-up collects what arrived while it slept.
-- Docker Desktop gives containers no hypervisor, so on a Mac the native install is the fast one.
+- Docker Desktop gives containers no hypervisor, so VMs inside containers on a Mac would run under emulation unless a hypervisor-capable setup is added.
 - `agents.yaml`'s check of the runner's own names in the agent's folder (`RUNNER_NAMES` in `src/runner/config.mjs`) compares them by exact case: on a file system that doesn't tell case apart, as a Mac's usually doesn't, `writes` naming `agents/lifelog/State.json` or `agents/lifelog/RUN/` would name the runner's own. Compare them without case there.
 - With Docker Desktop, OrbStack or Colima, keep the project folder in the home folder (Colima shares only that), and set Docker to start at login so `restart: unless-stopped` brings Scooter back.
 

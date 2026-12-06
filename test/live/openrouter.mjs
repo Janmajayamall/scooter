@@ -55,7 +55,7 @@ for (const [route, model, routePath] of ROUTES) {
   try {
     const settings = runnerSettings(root, { openrouterApiKey: DUMMY_KEY, batchSeconds: 1 })
     const paths = makePaths(settings)
-    // The repository's own config folder, as `setup` copies it, with the route's model.
+    // The repository's own config folder, as Docker mounts it, with the route's model.
     fs.cpSync(new URL('../../config', import.meta.url), paths.configDir, { recursive: true })
     const agentsYaml = path.join(paths.configDir, 'agents.yaml')
     fs.writeFileSync(agentsYaml, fs.readFileSync(agentsYaml, 'utf8').replace('model: anthropic/claude-sonnet-5.5', `model: ${model}`))

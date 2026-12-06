@@ -26,9 +26,10 @@ const values = {
   // The wait between tries after a setup error.
   SETUP_RETRY_WAIT: 30 * MINUTE,
   // The waits before a runner that stopped on an error goes on again, after one stop, two, and
-  // three or more in a row, where its service manager doesn't wait: those the native unit has
-  // systemd keep, 1 minute, then 1 minute × √30, about 5½, then 30. A fault that stays
-  // after pi has run then spends on OpenRouter at most twice an hour, as an outage does.
+  // three or more in a row: 1 minute, then 1 minute × √30, about 5½, then 30. Docker's restart
+  // policy restarts a container that ran longer than 10 seconds at once, so a fault that stays
+  // after pi has run would otherwise spend on OpenRouter at every start; these waits cap it to at
+  // most twice an hour, as an outage does.
   RUNNER_RESTART_WAITS: [1 * MINUTE, Math.round(MINUTE * Math.sqrt(30)), 30 * MINUTE],
   // How many entries `failed` keeps.
   FAILED_KEEP: 100,

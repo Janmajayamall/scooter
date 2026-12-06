@@ -30,7 +30,7 @@
 //   reported from the moment it is written.
 //
 // It reports what it can read, and says so when a file isn't there yet or can't be read. The
-// command runs as root natively, and the runner's user writes the runner's files, so each is read
+// command runs as root in the bridge container, and the runner's user writes the runner's files, so each is read
 // without following a link, without waiting on a FIFO, and only if it is a regular file of a
 // bounded size (`readUntrustedFile`), and only in a folder that is one, not a link to one
 // (`checkOwnFolder`): what isn't is said to be unreadable, and the rest is reported. Every control

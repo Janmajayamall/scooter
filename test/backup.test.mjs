@@ -314,7 +314,7 @@ test('backups: restic backs up the folders a backup holds, leaves out the caches
       TZ: 'UTC',
     })
     assert.ok(!call.args.some(arg => arg.includes(BACKUP.password) || arg.includes('key-secret')))
-    // As the bridge's own user: root in an install, which reads every folder it backs up.
+    // As the bridge's own user: root in the bridge container, which reads every folder it backs up.
     assert.equal(call.uid, process.getuid())
   }
 })
@@ -914,23 +914,23 @@ function snapshotOf(dataDir, folders = ['datastore', 'agents', 'wacli', 'bridge'
 test('backups: restore takes only Scooter\'s snapshots, and restores the data folder\'s folders in one go, deleting what the snapshot doesn\'t hold there and nothing else', async t => {
   const { root, stub, paths, run } = cli(t)
   const target = path.join(root, 'restored')
-  stub.fixtures({ snapshots: [snapshotOf('/var/lib/scooter')] })
+  stub.fixtures({ snapshots: [snapshotOf('/srv/data/scooter')] })
   const done = await run(runRestore, [], { backup: { ...BACKUP, restoreTarget: target } })
-  assert.deepEqual(done, { code: 0, out: `restore done\nRestored snapshot abcd1234, made Tue 10 Nov 03:30, into ${target}/var/lib/scooter.\n`, err: '' })
+  assert.deepEqual(done, { code: 0, out: `restore done\nRestored snapshot abcd1234, made Tue 10 Nov 03:30, into ${target}/srv/data/scooter.\n`, err: '' })
   const [find, restore] = stub.calls()
   assert.deepEqual(find.args, ['--no-cache', 'snapshots', '--json', '--host', 'scooter', '--tag', 'scooter', 'latest'])
   assert.deepEqual(restore.args, [
     '--no-cache',
     'restore',
-    `${SNAPSHOT_ID}:/var/lib/scooter`,
+    `${SNAPSHOT_ID}:/srv/data/scooter`,
     '--target',
-    `${target}/var/lib/scooter`,
+    `${target}/srv/data/scooter`,
     ...['datastore', 'agents', 'wacli', 'bridge', 'mail', 'runner/log', 'exchange/outbox'].flatMap(folder => ['--include', `/${folder}`]),
     '--delete',
     '--ownership-by-name',
   ])
   // The data folder it made, which every service user passes through.
-  assert.equal(fs.statSync(`${target}/var/lib/scooter`).mode & 0o777, 0o755)
+  assert.equal(fs.statSync(`${target}/srv/data/scooter`).mode & 0o777, 0o755)
   assert.equal(restore.env.TZ, 'UTC')
   assert.equal(restore.env.RESTIC_PASSWORD, BACKUP.password)
 
@@ -981,11 +981,11 @@ test('backups: restore refuses a target that isn\'t empty without --force, and t
 test('backups: restore refuses when runner/ or exchange/ is a link, which restic would follow, or isn\'t a folder, and asks restic for no restore', async t => {
   const { root, stub, run } = cli(t)
   const target = path.join(root, 'restored')
-  const data = `${target}/var/lib/scooter`
+  const data = `${target}/srv/data/scooter`
   const elsewhere = path.join(root, 'elsewhere')
   fs.mkdirSync(path.join(elsewhere, 'log'), { recursive: true })
   fs.writeFileSync(path.join(elsewhere, 'log', 'kept.jsonl'), 'kept\n')
-  stub.fixtures({ snapshots: [snapshotOf('/var/lib/scooter')] })
+  stub.fixtures({ snapshots: [snapshotOf('/srv/data/scooter')] })
   const restore = () => run(runRestore, ['--force'], { backup: { ...BACKUP, restoreTarget: target } })
 
   for (const between of ['runner', 'exchange']) {
@@ -1023,11 +1023,11 @@ test('backups: a secret that is part of what restic prints, such as the snapshot
   // asked for the restore any other password gives.
   const { root, stub, run } = cli(t)
   const target = path.join(root, 'restored')
-  stub.fixtures({ snapshots: [snapshotOf('/var/lib/scooter')] })
-  for (const password of ['lib', 'scooter', '0000']) {
+  stub.fixtures({ snapshots: [snapshotOf('/srv/data/scooter')] })
+  for (const password of ['data', 'scooter', '0000']) {
     const done = await run(runRestore, [], { backup: { ...BACKUP, password, restoreTarget: target } })
     assert.equal(done.code, 0, `${password}: ${done.err}`)
-    assert.deepEqual(stub.calls().at(-1).args.slice(1, 5), ['restore', `${SNAPSHOT_ID}:/var/lib/scooter`, '--target', `${target}/var/lib/scooter`], password)
+    assert.deepEqual(stub.calls().at(-1).args.slice(1, 5), ['restore', `${SNAPSHOT_ID}:/srv/data/scooter`, '--target', `${target}/srv/data/scooter`], password)
   }
 
   // The password is a word of the live data folder's path: a restore into it is refused while the
@@ -1044,9 +1044,9 @@ test('backups: a secret that is part of what restic prints, such as the snapshot
   assert.deepEqual(live.stub.commands(), ['snapshots'])
 })
 
-test('backups: as root, restore refuses until setup has made Scooter\'s users, whose names its files get as owners, and asks restic nothing', async t => {
+test("backups: as root, restore refuses when Scooter's users are missing, and asks restic nothing", async t => {
   const { root, stub, settings } = cli(t)
-  stub.fixtures({ snapshots: [snapshotOf('/var/lib/scooter')] })
+  stub.fixtures({ snapshots: [snapshotOf('/data')] })
   const clock = createFakeClock(START)
   const { log } = createTestLog({ clock })
   const proc = createProc({ log, clock })
@@ -1056,12 +1056,15 @@ test('backups: as root, restore refuses until setup has made Scooter\'s users, w
     const code = await runRestore({ args: ['--force'], settings: { ...settings, backup }, stdout: { write: () => {} }, stderr: { write: text => (err += text) }, clock, log, proc: { ...proc, lookupUser } })
     return { code, err }
   }
-  // As root on a machine `setup` hasn't made ready: `lookupUser` says so, as `id` does.
+  // As root in an environment missing Scooter's users: `lookupUser` says so, as `id` does.
   const missing = await restore(async name => {
     if (name === 'scooter-mail') throw new Error(`there is no user ${name} on this machine`)
     return { uid: 0, gid: 0 }
   })
-  assert.deepEqual(missing, { code: 2, err: "scooter restore: there is no user scooter-mail on this machine: run `scooter setup` first, which makes Scooter's users, so each file restored gets its owner\n" })
+  assert.deepEqual(missing, {
+    code: 2,
+    err: "scooter restore: there is no user scooter-mail on this machine: run restore in Scooter's Docker image (`docker compose run --rm bridge restore`), which defines Scooter's users, so each file restored gets its owner\n",
+  })
   assert.deepEqual(stub.commands(), [])
   // As root once they are there; and not root, when there are no owners to give.
   assert.equal((await restore(async () => ({ uid: 0, gid: 0 }))).code, 0)
@@ -1223,7 +1226,7 @@ test('backups: as root, a restore gives each file its owner by name, on a machin
     assert.equal(add.code, 0, add.stderr)
     atEnd(t, () => proc.run('userdel', [name], { env }))
   }
-  // Scooter's users, as `setup` makes them, without which a restore as root refuses.
+  // Scooter's users, as the Docker image defines them, without which a restore as root refuses.
   for (const user of ['scooter-wacli', 'scooter-runner', 'scooter-mail']) {
     if ((await proc.run('id', ['-u', '--', user], { env })).code !== 0) await addUser(user)
   }
@@ -1241,7 +1244,7 @@ test('backups: as root, a restore gives each file its owner by name, on a machin
   assert.equal(await runBackupInit({ ...context, args: [] }), 0)
   await backUp({ settings, paths, proc, log, clock })
 
-  // The user has another number now, as on a machine `setup` made afresh.
+  // The user has another number now, as when uids differ between snapshots and containers.
   const moved = await proc.run('usermod', ['--uid', String(before.uid + 7), name], { env })
   assert.equal(moved.code, 0, moved.stderr)
   const after = await proc.lookupUser(name)
