@@ -22,7 +22,7 @@ function otherSide(side) {
 }
 
 // Validates `<scooterDir>/<side>.env` on the host.
-// Returns `{ ok, exists, readableForCompose, file, problems }`.
+// Returns `{ ok, exists, safeForCompose, mode, file, problems }`.
 // Never includes any variable value in any message.
 export function validateEnvFile(scooterDir, side) {
   const fileName = `${side}.env`
@@ -37,7 +37,8 @@ export function validateEnvFile(scooterDir, side) {
       return {
         ok: false,
         exists: false,
-        readableForCompose: false,
+        safeForCompose: false,
+        mode: null,
         file,
         problems: [`${fileName} is missing: run \`scooter init\` to create it from ${fileName}.example`],
       }
@@ -45,7 +46,8 @@ export function validateEnvFile(scooterDir, side) {
     return {
       ok: false,
       exists: false,
-      readableForCompose: false,
+      safeForCompose: false,
+      mode: null,
       file,
       problems: [`${fileName} can't be inspected (${error.code ?? error.name})`],
     }
@@ -55,7 +57,8 @@ export function validateEnvFile(scooterDir, side) {
     return {
       ok: false,
       exists: true,
-      readableForCompose: false,
+      safeForCompose: false,
+      mode: null,
       file,
       problems: [`${fileName} is a symbolic link; it must be a regular file (mode 0600)`],
     }
@@ -64,19 +67,17 @@ export function validateEnvFile(scooterDir, side) {
     return {
       ok: false,
       exists: true,
-      readableForCompose: false,
+      safeForCompose: false,
+      mode: null,
       file,
       problems: [`${fileName} isn't a regular file`],
     }
   }
 
-  if ((lstat.mode & 0o077) !== 0) {
-    problems.push(`${fileName} has mode ${OCTAL(lstat.mode)}; it must not be readable by group or other users (run: chmod 600 ${fileName})`)
-  }
-
   // Open without following a link and verify it is still a regular file.
   let fd
   let text
+  let mode
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
     const fstat = fs.fstatSync(fd)
@@ -84,17 +85,23 @@ export function validateEnvFile(scooterDir, side) {
       return {
         ok: false,
         exists: true,
-        readableForCompose: false,
+        safeForCompose: false,
+        mode: null,
         file,
         problems: [`${fileName} isn't a regular file`],
       }
+    }
+    mode = OCTAL(fstat.mode)
+    if ((fstat.mode & 0o077) !== 0) {
+      problems.push(`${fileName} has mode ${mode}; it must not be readable by group or other users (run: chmod 600 ${fileName})`)
     }
     text = fs.readFileSync(fd, 'utf8')
   } catch (error) {
     return {
       ok: false,
       exists: true,
-      readableForCompose: false,
+      safeForCompose: false,
+      mode: null,
       file,
       problems: [`${fileName} can't be read (${error.code ?? error.name})`],
     }
@@ -112,8 +119,10 @@ export function validateEnvFile(scooterDir, side) {
   const allowed = new Set(variablesOf(side))
   const other = otherSide(side)
   const otherAllowed = new Set(variablesOf(other))
+  let unknownKeyErrors = 0
   for (const name of parsed.values.keys()) {
     if (allowed.has(name)) continue
+    unknownKeyErrors++
     const elsewhere = otherAllowed.has(name) ? `; it belongs in ${other}.env` : ''
     problems.push(`${fileName}: ${name} isn't one of the ${side}'s settings${elsewhere}`)
   }
@@ -121,7 +130,8 @@ export function validateEnvFile(scooterDir, side) {
   return {
     ok: problems.length === 0,
     exists: true,
-    readableForCompose: syntaxErrors === 0,
+    safeForCompose: syntaxErrors === 0 && unknownKeyErrors === 0,
+    mode,
     file,
     problems,
   }
@@ -201,37 +211,52 @@ export async function runInit({
   }
   stdout.write(`Docker: ${avail.dockerVersion} (${avail.composeVersion})\n`)
 
-  // Create missing bridge.env and runner.env atomically, mode 0600.
-  for (const side of ['bridge', 'runner']) {
+  // Pre-validate all three target paths (`bridge.env`, `runner.env`, `.env`) and any needed
+  // `.example` templates before creating any file so a symlink/non-file hazard on one target
+  // never leaves an earlier file partially created.
+  const envTargets = ['bridge', 'runner'].map(side => {
     const fileName = `${side}.env`
     const exampleName = `${side}.env.example`
     const target = path.join(scooterDir, fileName)
     const example = path.join(scooterDir, exampleName)
+    return { side, fileName, exampleName, target, example, state: inspectTarget(target, fileName), template: null }
+  })
+  const dotEnvPath = path.join(scooterDir, '.env')
+  const dotEnvState = inspectTarget(dotEnvPath, '.env')
 
-    const state = inspectTarget(target, fileName)
-    if (state.refused) {
-      stderr.write(`scooter init: ${state.refused}\n`)
+  for (const entry of envTargets) {
+    if (entry.state.refused) {
+      stderr.write(`scooter init: ${entry.state.refused}\n`)
       return 2
     }
+  }
+  if (dotEnvState.refused) {
+    stderr.write(`scooter init: ${dotEnvState.refused}\n`)
+    return 2
+  }
+  for (const entry of envTargets) {
+    if (entry.state.exists) continue
+    try {
+      const exStat = fs.lstatSync(entry.example)
+      if (!exStat.isFile()) {
+        stderr.write(`scooter init: ${entry.exampleName} is not a regular file\n`)
+        return 2
+      }
+      entry.template = fs.readFileSync(entry.example)
+    } catch (error) {
+      stderr.write(`scooter init: cannot read ${entry.exampleName} (${error.code ?? error.name})\n`)
+      return 2
+    }
+  }
+
+  // Create missing bridge.env and runner.env atomically, mode 0600.
+  for (const { fileName, exampleName, target, state, template } of envTargets) {
     if (state.exists) {
       stdout.write(`Kept existing ${fileName}.\n`)
       if ((state.stat.mode & 0o077) !== 0) {
         stdout.write(`  Warning: ${fileName} has mode ${OCTAL(state.stat.mode)}; tighten it with: chmod 600 ${fileName}\n`)
       }
       continue
-    }
-
-    let template
-    try {
-      const exStat = fs.lstatSync(example)
-      if (!exStat.isFile()) {
-        stderr.write(`scooter init: ${exampleName} is not a regular file\n`)
-        return 2
-      }
-      template = fs.readFileSync(example)
-    } catch (error) {
-      stderr.write(`scooter init: cannot read ${exampleName} (${error.code ?? error.name})\n`)
-      return 2
     }
 
     try {
@@ -245,14 +270,6 @@ export async function runInit({
         return 1
       }
     }
-  }
-
-  // Detect KVM and rootful vs rootless Docker to write `.env`.
-  const dotEnvPath = path.join(scooterDir, '.env')
-  const dotEnvState = inspectTarget(dotEnvPath, '.env')
-  if (dotEnvState.refused) {
-    stderr.write(`scooter init: ${dotEnvState.refused}\n`)
-    return 2
   }
 
   let rootlessKvm = false

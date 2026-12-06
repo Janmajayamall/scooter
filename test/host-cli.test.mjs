@@ -59,6 +59,13 @@ if (args[0] === 'info') {
 }
 if (args[0] === 'cp') {
   const cpSpec = state.cp ?? { code: 0 };
+  if (cpSpec.delayMs) {
+    if (cpSpec.readyFile) fs.writeFileSync(cpSpec.readyFile, 'copying\\n');
+    process.on('SIGTERM', () => process.exit(143));
+    process.on('SIGINT', () => process.exit(130));
+    setTimeout(() => reply(cpSpec), cpSpec.delayMs);
+    return;
+  }
   if ((cpSpec.code ?? 0) === 0 && !cpSpec.skipCreate) {
     const dest = args[2];
     fs.mkdirSync(dest, { recursive: true });
@@ -271,6 +278,16 @@ test('host docker: parseComposePs handles empty output, NDJSON, JSON array, and 
   const array = parseComposePs('[{"Service":"bridge","State":"restarting","Status":"Restarting"}]')
   assert.equal(array.get('bridge').state, 'restarting')
   assert.equal(isActiveState(array.get('bridge')), true)
+
+  // Filters out one-off `docker compose run` containers (string or object Labels) so service state
+  // reflects only the Compose services.
+  const withOneOff = parseComposePs(
+    '{"Service":"bridge","State":"exited","Labels":"com.docker.compose.oneoff=False,com.docker.compose.service=bridge"}\n' +
+      '{"Service":"bridge","State":"running","Labels":"com.docker.compose.oneoff=True,com.docker.compose.service=bridge"}\n' +
+      '{"Service":"runner","State":"running","Labels":{"com.docker.compose.oneoff":"True"}}\n',
+  )
+  assert.equal(withOneOff.get('bridge')?.state, 'exited')
+  assert.equal(withOneOff.has('runner'), false)
 })
 
 test('host docker: parseRootless detects rootless mode in JSON array or comma-delimited entries', () => {
@@ -372,19 +389,41 @@ test('host validate: history git validation allows read-only subcommands and blo
   assert.deepEqual(validateHistoryGitArgs([]), ['log', '--stat'])
   for (const ok of [
     ['log', '--stat'],
-    ['log', '-n', '5', '--oneline'],
-    ['show', 'HEAD'],
-    ['diff', 'HEAD~1', 'HEAD'],
-    ['status', '--short'],
+    ['log', '-n', '5', '--oneline', '--graph', '--decorate', '--all', '--since=2026-11-01', '--until=2026-11-30', '--author=Scooter', '--grep=receipt', '--no-pager'],
+    ['log', '--pretty=format:%h %s', '--name-only', '--name-status', '--patch', '--summary', '--numstat', '--color', '--no-color'],
+    ['log', '--grep', '/etc/hosts'],
+    ['show', 'HEAD', '--text', '--no-textconv', '--no-ext-diff'],
+    ['diff', 'HEAD~1', 'HEAD', '--', 'views/expenses.csv'],
+    ['diff', 'HEAD~1..HEAD', '--', 'views/expenses.csv'],
+    ['diff', 'origin/main..HEAD'],
+    ['status', '--short', '--porcelain'],
     ['cat-file', 'tag', 'before-backfill-20261123T101500123-0001'],
-    ['tag'],
+    ['cat-file', '-p', 'HEAD:views/expenses.csv'],
+    ['cat-file', '-t', '--allow-unknown-type', 'HEAD'],
+    ['cat-file', '-s', 'HEAD'],
+    ['cat-file', '-e', 'HEAD'],
+    ['cat-file', '--batch'],
+    ['cat-file', '--batch-check=%(objectsize)'],
     ['tag', '-l', 'before-backfill-*'],
-    ['tag', '--list', '--sort=-creatordate'],
+    ['tag', '--list', '--sort=-creatordate', '--color=always', '--column=dense', '-n5'],
     ['rev-parse', 'HEAD'],
+    ['rev-parse', '--abbrev-ref', '--verify', 'HEAD'],
     ['shortlog', '-sn'],
   ]) {
     assert.deepEqual(validateHistoryGitArgs(ok), ok, JSON.stringify(ok))
   }
+  // `tag` without leading `-l`/`--list` unconditionally injects `--list` so git enforces list mode.
+  assert.deepEqual(validateHistoryGitArgs(['tag']), ['tag', '--list'])
+  assert.deepEqual(validateHistoryGitArgs(['tag', '--sort=-creatordate']), ['tag', '--list', '--sort=-creatordate'])
+  assert.deepEqual(validateHistoryGitArgs(['tag', '--contains', 'HEAD']), ['tag', '--list', '--contains', 'HEAD'])
+  assert.deepEqual(validateHistoryGitArgs(['tag', '--merged', 'HEAD', '--points-at', 'HEAD']), [
+    'tag',
+    '--list',
+    '--merged',
+    'HEAD',
+    '--points-at',
+    'HEAD',
+  ])
 
   for (const bad of [
     ['reset', '--hard', 'HEAD~1'],
@@ -398,22 +437,149 @@ test('host validate: history git validation allows read-only subcommands and blo
     ['log', '-c', 'core.pager=sh'],
     ['log', '-ccore.pager=sh'],
     ['log', '--output=/tmp/evil'],
+    ['log', '--out=/tmp/evil'],
+    ['log', '--ou=/tmp/evil'],
+    ['log', '--pag'],
+    ['log', '--conf=a=b'],
+    ['log', '--exec-p=/tmp'],
+    ['log', '--up=sh'],
+    ['log', '-O/etc/hosts'],
+    ['log', '--', '/etc/hostname'],
     ['diff', '--output', '/tmp/evil'],
+    ['diff', '--out=/tmp/evil'],
     ['diff', '--ext-diff'],
+    ['diff', '--ext-d'],
     ['diff', '--no-index', '/etc/passwd', '/etc/hosts'],
+    ['diff', '--no-ind', '/etc/passwd', '/etc/hosts'],
+    ['diff', '--no-inde', '/etc/passwd', '/etc/hosts'],
+    ['diff', '--textc'],
+    ['diff', '-O/etc/hosts', 'HEAD~1', 'HEAD'],
+    ['diff', '-pO/etc/hosts', 'HEAD~1', 'HEAD'],
+    ['diff', '/etc/hostname', '/etc/hosts'],
+    ['diff', '--', '/etc/hostname', '/etc/hosts'],
+    ['diff', 'views/expenses.csv', '/etc/hostname'],
+    ['diff', '../../etc/hostname', '../../etc/hosts'],
+    ['diff', 'views/../../../../etc/hostname', 'views/../../../../etc/hosts'],
+    ['diff', '--', '-', '/etc/hostname'],
+    ['diff', ':(literal)/etc/hostname', ':(literal)/etc/hosts'],
+    ['diff', ':(top)../etc/hosts'],
     ['show', '--textconv', 'HEAD'],
+    ['show', '--textc', 'HEAD'],
+    ['show', '--out=/tmp/evil', 'HEAD'],
+    ['show', '--', '../../etc/hostname'],
+    ['status', '/etc/hostname'],
+    ['status', '../../etc/hostname'],
+    ['status', '--pathspec-from-file=/etc/hosts'],
+    ['shortlog', '--', '/etc/hostname'],
+    ['rev-parse', '--resolve-git-dir', '/etc'],
+    ['rev-parse', '--resolve-g', '/etc'],
+    ['rev-parse', '--git-dir'],
+    ['rev-parse', '--git-p', 'HEAD'],
     ['log', '--exec=sh'],
     ['cat-file', '--filters', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--filt', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--fi', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--textconv', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--textc', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--text', 'HEAD:views/expenses.csv'],
+    ['cat-file', '--path=views/expenses.csv', 'HEAD'],
+    ['cat-file', '--pa=views/expenses.csv', 'HEAD'],
+    ['cat-file', '--batch-command'],
     ['tag', 'new-tag'],
+    ['tag', '--color', 'evil'],
+    ['tag', '--column', 'evil'],
+    ['tag', '-n', 'evil'],
+    ['tag', '-n', '5'],
+    ['tag', '--color=always', 'evil'],
+    ['tag', '--color', '-d', '--color', 'before-backfill-20261123T101500123-0001'],
+    ['tag', '--del', '--color', 'before-backfill-20261123T101500123-0001'],
+    ['tag', '--ann', '--mes=hi', '--color', 'evil'],
+    ['tag', '--forc', 'evil'],
     ['tag', '-d', 'before-backfill-20261123T101500123-0001'],
     ['tag', '--delete', 'v1'],
+    ['tag', '--list', '-d', 'v1'],
+    ['tag', '--list', '--del', 'v1'],
+    ['tag', '--list', '--force', 'evil'],
+    ['tag', '--list', '--create-reflog'],
+    ['tag', '--sort', '-d', 'v1'],
+    ['tag', '--format', '--list', 'evil'],
+    ['tag', '--format', '%(refname)', 'evil'],
+    ['tag', '--contains', 'HEAD', 'evil'],
+    ['tag', '--', 'evil'],
     ['tag', '-a', 'v1', '-m', 'msg'],
+    ['tag', '-s', 'v1'],
+    ['tag', '-m', 'hi', 'v1'],
     ['tag', '-f', 'v1'],
     ['tag', '-lf', 'v1'],
     ['tag', '-v', 'v1'],
+    ['tag', '--verify', 'v1'],
   ]) {
-    assert.throws(() => validateHistoryGitArgs(bad), /not allowed/, JSON.stringify(bad))
+    assert.throws(() => validateHistoryGitArgs(bad), /not allowed|requires a value/, JSON.stringify(bad))
   }
+})
+
+test('host cli: history blocks read-only bypass family at promise boundary and works against real git', async t => {
+  const { root, runCli, calls, clearCalls } = makeHostEnv(t)
+
+  // 1. Promise boundary: every bypass attempt exits 2 with zero docker calls.
+  for (const bad of [
+    ['history', 'tag', '--color', 'evil'],
+    ['history', 'tag', '--column', 'evil'],
+    ['history', 'tag', '--color', '-d', '--color', 'before-backfill-20261123T101500123-0001'],
+    ['history', 'tag', '--del', '--color', 'before-backfill-20261123T101500123-0001'],
+    ['history', 'tag', '--ann', '--mes=hi', '--color', 'evil'],
+    ['history', 'tag', '--forc', 'evil'],
+    ['history', 'tag', '-f', 'evil'],
+    ['history', 'tag', '-s', 'evil'],
+    ['history', 'tag', '-m', 'hi', 'evil'],
+    ['history', 'tag', '-v', 'before-backfill-20261123T101500123-0001'],
+    ['history', 'cat-file', '--filt', 'HEAD:views/expenses.csv'],
+    ['history', 'cat-file', '--textc', 'HEAD:views/expenses.csv'],
+    ['history', 'cat-file', '--pa=views/expenses.csv', 'HEAD'],
+    ['history', 'diff', '/etc/hostname', '/etc/hosts'],
+    ['history', 'diff', '--', '/etc/hostname', '/etc/hosts'],
+    ['history', 'diff', 'views/../../../../etc/hostname', 'views/../../../../etc/hosts'],
+    ['history', 'diff', '--out=/tmp/scooter-never', 'HEAD~1', 'HEAD'],
+    ['history', 'diff', '-pO/etc/hosts', 'HEAD~1', 'HEAD'],
+    ['history', 'log', '--out=/tmp/scooter-never', '-1'],
+  ]) {
+    clearCalls()
+    const res = await runCli(bad)
+    assert.equal(res.code, 2, `expected exit 2 for ${JSON.stringify(bad)}, got ${res.code}: ${res.err}`)
+    assert.equal(calls().length, 0, `must not invoke docker for ${JSON.stringify(bad)}`)
+  }
+
+  // 2. Legitimate read-only invocations work against real git on a repository with a before-backfill tag.
+  const repo = path.join(root, 'git-repo')
+  fs.mkdirSync(path.join(repo, 'views'), { recursive: true })
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: 'Scooter', GIT_AUTHOR_EMAIL: 'scooter@local', GIT_COMMITTER_NAME: 'Scooter', GIT_COMMITTER_EMAIL: 'scooter@local' }
+  await exec('git', ['-C', repo, 'init', '-q'], { env: gitEnv })
+  fs.writeFileSync(path.join(repo, 'views', 'expenses.csv'), 'date,amount\n2026-11-09,100\n')
+  await exec('git', ['-C', repo, 'add', 'views/expenses.csv'], { env: gitEnv })
+  await exec('git', ['-C', repo, 'commit', '-q', '-m', 'first'], { env: gitEnv })
+  await exec('git', ['-C', repo, 'tag', '-a', '-m', 'before backfill', 'before-backfill-20261123T101500123-0001'], { env: gitEnv })
+  fs.writeFileSync(path.join(repo, 'views', 'expenses.csv'), 'date,amount\n2026-11-09,100\n2026-11-10,200\n')
+  await exec('git', ['-C', repo, 'add', 'views/expenses.csv'], { env: gitEnv })
+  await exec('git', ['-C', repo, 'commit', '-q', '-m', 'second'], { env: gitEnv })
+
+  for (const [args, expectOut] of [
+    [['tag'], /before-backfill-20261123T101500123-0001/],
+    [['tag', '-l', 'before-backfill-*'], /before-backfill-20261123T101500123-0001/],
+    [['tag', '--sort=-creatordate'], /before-backfill-20261123T101500123-0001/],
+    [['tag', '--list'], /before-backfill-20261123T101500123-0001/],
+    [['cat-file', 'tag', 'before-backfill-20261123T101500123-0001'], /before backfill/],
+    [['cat-file', '-p', 'HEAD:views/expenses.csv'], /2026-11-10,200/],
+    [['diff', 'HEAD~1', 'HEAD', '--', 'views/expenses.csv'], /\+2026-11-10,200/],
+    [['diff', 'HEAD~1..HEAD', '--', 'views/expenses.csv'], /\+2026-11-10,200/],
+    [['log', '-n', '2', '--oneline'], /second/],
+    [['status', '--short'], /^$/],
+  ]) {
+    const validated = validateHistoryGitArgs(args)
+    const { stdout } = await exec('git', ['--no-optional-locks', '-C', repo, ...validated], { env: gitEnv })
+    assert.match(stdout, expectOut, JSON.stringify(args))
+  }
+  const { stdout: tagsAfter } = await exec('git', ['-C', repo, 'tag'], { env: gitEnv })
+  assert.equal(tagsAfter.trim(), 'before-backfill-20261123T101500123-0001')
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -616,16 +782,23 @@ test('host cli: init configures rootless KVM with udev instructions, emulation w
     assert.match(res.out, /emulation/)
   })
 
-  // 3. Symlink at bridge.env -> refused, target untouched
-  await t.test('refuses symlink at env file', async st => {
-    const { root, scooterDir, runCli } = makeHostEnv(st, { withEnvFiles: false })
-    const victim = path.join(root, 'victim.txt')
-    fs.writeFileSync(victim, 'untouched\n')
-    fs.symlinkSync(victim, path.join(scooterDir, 'bridge.env'))
-    const res = await runCli(['init'])
-    assert.equal(res.code, 2)
-    assert.match(res.err, /symbolic link/)
-    assert.equal(fs.readFileSync(victim, 'utf8'), 'untouched\n')
+  // 3. Symlink at bridge.env, runner.env, or .env -> refused before creating ANY file, target untouched
+  await t.test('refuses symlink at env file without partially creating earlier files', async st => {
+    for (const targetName of ['bridge.env', 'runner.env', '.env']) {
+      const { root, scooterDir, runCli } = makeHostEnv(st, { withEnvFiles: false })
+      const victim = path.join(root, `victim-${targetName}.txt`)
+      fs.writeFileSync(victim, 'untouched\n')
+      fs.symlinkSync(victim, path.join(scooterDir, targetName))
+      const res = await runCli(['init'])
+      assert.equal(res.code, 2, targetName)
+      assert.match(res.err, /symbolic link/, targetName)
+      assert.equal(fs.readFileSync(victim, 'utf8'), 'untouched\n')
+      for (const other of ['bridge.env', 'runner.env', '.env']) {
+        if (other !== targetName) {
+          assert.equal(fs.existsSync(path.join(scooterDir, other)), false, `${other} must not be created when ${targetName} is a symlink`)
+        }
+      }
+    }
   })
 
   // 4. Missing Docker -> exit 2
@@ -729,15 +902,37 @@ test('host cli: status, doctor, pair (TTY vs non-TTY), and email-check', async t
   assert.equal(st1.code, 0)
   assert.match(st1.out, /^Containers: bridge: running, runner: restarting\n/)
 
-  // doctor: all ok -> exit 0
+  // status ignores running one-off containers when the Compose service itself is stopped
+  setState({
+    ps: {
+      stdout:
+        '{"Service":"bridge","State":"exited","Labels":"com.docker.compose.oneoff=False,com.docker.compose.service=bridge"}\n' +
+        '{"Service":"bridge","State":"running","Labels":"com.docker.compose.oneoff=True,com.docker.compose.service=bridge"}\n',
+      code: 0,
+    },
+  })
+  const stOneOff = await runCli(['status'])
+  assert.equal(stOneOff.code, 0)
+  assert.match(stOneOff.out, /^Containers: bridge: stopped, runner: not created\n/)
+
+  // doctor: all ok -> exit 0 (prints actual octal mode, e.g. 0600 or 0400)
   clearCalls()
   setState({ run: { stdout: 'ok    config: valid\n', code: 0 } })
   const docOk = await runCli(['doctor'])
   assert.equal(docOk.code, 0)
   assert.match(docOk.out, /ok    Docker:/)
-  assert.match(docOk.out, /ok    bridge\.env:/)
-  assert.match(docOk.out, /ok    runner\.env:/)
+  assert.match(docOk.out, /ok    bridge\.env: valid, mode 0600/)
+  assert.match(docOk.out, /ok    runner\.env: valid, mode 0600/)
   assert.deepEqual(calls().at(-1).args, ['compose', '--project-directory', scooterDir, 'run', '-T', '--rm', '--no-deps', 'runner', 'doctor'])
+
+  fs.chmodSync(path.join(scooterDir, 'bridge.env'), 0o400)
+  fs.chmodSync(path.join(scooterDir, 'runner.env'), 0o400)
+  const doc0400 = await runCli(['doctor'])
+  assert.equal(doc0400.code, 0)
+  assert.match(doc0400.out, /ok    bridge\.env: valid, mode 0400/)
+  assert.match(doc0400.out, /ok    runner\.env: valid, mode 0400/)
+  fs.chmodSync(path.join(scooterDir, 'bridge.env'), 0o600)
+  fs.chmodSync(path.join(scooterDir, 'runner.env'), 0o600)
 
   // doctor: host bridge.env fails mode 0644 -> still exits 1 even when runner doctor exits 0
   fs.chmodSync(path.join(scooterDir, 'bridge.env'), 0o644)
@@ -770,6 +965,43 @@ test('host cli: status, doctor, pair (TTY vs non-TTY), and email-check', async t
   assert.deepEqual(calls().at(-1).args, ['compose', '--project-directory', scooterDir, 'run', '-T', '--rm', '--no-deps', 'bridge', 'email-check'])
 })
 
+test('host cli: doctor never launches runner container when runner.env has misplaced bridge secrets or unknown keys', async t => {
+  const { scooterDir, runCli, setState, calls, clearCalls } = makeHostEnv(t)
+  setState({ run: { stdout: 'ok    config: valid\n', code: 0 } })
+
+  for (const [key, secret, expectedHint] of [
+    ['RESTIC_PASSWORD', 'SECRET_RESTIC_111', /belongs in bridge\.env/],
+    ['EMAIL_PASSWORD', 'SECRET_EMAIL_222', /belongs in bridge\.env/],
+    ['AWS_SECRET_ACCESS_KEY', 'SECRET_AWS_333', /belongs in bridge\.env/],
+    ['TOTALLY_UNKNOWN_VAR', 'SECRET_UNKNOWN_444', /isn't one of the runner's settings/],
+  ]) {
+    fs.writeFileSync(path.join(scooterDir, 'runner.env'), `OPENROUTER_API_KEY=sk-ok\n${key}=${secret}\n`)
+    fs.chmodSync(path.join(scooterDir, 'runner.env'), 0o600)
+    clearCalls()
+    const res = await runCli(['doctor'])
+    assert.equal(res.code, 1, key)
+    assert.match(res.out, new RegExp(`fail  runner\\.env:.*${key}`), key)
+    assert.match(res.out, expectedHint, key)
+    assert.equal(res.out.includes(secret), false, `${key} value must not leak to stdout`)
+    assert.equal(res.err.includes(secret), false, `${key} value must not leak to stderr`)
+    assert.equal(calls().some(c => c.args.includes('run')), false, `must not launch runner container with ${key} in runner.env`)
+  }
+
+  // Valid runner.env + failing bridge.env (misplaced runner key): still runs runner doctor, exits 1, no leak
+  fs.writeFileSync(path.join(scooterDir, 'runner.env'), 'OPENROUTER_API_KEY=sk-ok\n')
+  fs.chmodSync(path.join(scooterDir, 'runner.env'), 0o600)
+  const bridgeSecret = 'SECRET_OR_IN_BRIDGE_555'
+  fs.writeFileSync(path.join(scooterDir, 'bridge.env'), `OWNER_NUMBER=+919812345678\nOPENROUTER_API_KEY=${bridgeSecret}\n`)
+  fs.chmodSync(path.join(scooterDir, 'bridge.env'), 0o600)
+  clearCalls()
+  const res = await runCli(['doctor'])
+  assert.equal(res.code, 1)
+  assert.match(res.out, /fail  bridge\.env:.*OPENROUTER_API_KEY.*belongs in runner\.env/)
+  assert.equal(res.out.includes(bridgeSecret), false)
+  assert.equal(res.err.includes(bridgeSecret), false)
+  assert.equal(calls().some(c => c.args.includes('run') && c.args.includes('doctor')), true, 'valid runner.env must still run runner doctor')
+})
+
 // ---------------------------------------------------------------------------------------------
 // Backups & restore (including --to cleanup on success, failure, and SIGINT/SIGTERM)
 
@@ -782,12 +1014,19 @@ test('host cli: backup-init, backup, snapshots, check, live restore refusal, and
     assert.deepEqual(calls().at(-1).args, ['compose', '--project-directory', scooterDir, 'run', '-T', '--rm', '--no-deps', 'bridge', cmd])
   }
 
-  // backup refuses unless bridge is running
-  for (const psOut of ['', '{"Service":"bridge","State":"exited"}\n', '{"Service":"bridge","State":"restarting"}\n']) {
+  // backup refuses unless bridge is running (including when only a one-off bridge container is running)
+  for (const psOut of [
+    '',
+    '{"Service":"bridge","State":"exited"}\n',
+    '{"Service":"bridge","State":"restarting"}\n',
+    '{"Service":"bridge","State":"exited","Labels":"com.docker.compose.oneoff=False"}\n{"Service":"bridge","State":"running","Labels":"com.docker.compose.oneoff=True"}\n',
+  ]) {
+    clearCalls()
     setState({ ps: { stdout: psOut, code: 0 } })
     const res = await runCli(['backup'])
     assert.equal(res.code, 2)
     assert.match(res.err, /scooter start bridge/)
+    assert.equal(calls().some(c => c.args.includes('kill')), false)
   }
   setState({ ps: { stdout: '{"Service":"bridge","State":"running"}\n', code: 0 } })
   clearCalls()
@@ -997,6 +1236,100 @@ test('host cli: backfill list, cancel, rollback, and clean safeguards', async t 
   assert.equal((await runCli(['backfill', 'clean', 'lifelog-try'])).code, 2)
   fs.rmSync(path.join(scooterDir, 'config', 'agents.yaml'))
   assert.equal((await runCli(['backfill', 'clean', 'lifelog-try'])).code, 2)
+
+  // Parent enqueue flags before management subcommands are refused cleanly (exit 2, zero docker calls)
+  for (const bad of [
+    ['backfill', '--from', '1', 'list'],
+    ['backfill', '--empty', 'clean', 'lifelog-try'],
+    ['backfill', '--hold-live', 'cancel', '20261123T101500123-0001'],
+    ['backfill', '--prompt', '/config/prompts/books-backfill.md', 'rollback', '20261123T101500123-0001'],
+    ['backfill', '--agent-file', '/config/lifelog-try.yaml', 'list'],
+  ]) {
+    clearCalls()
+    const res = await runCli(bad)
+    assert.equal(res.code, 2, `expected exit 2 for ${JSON.stringify(bad)}, got ${res.code}`)
+    assert.match(res.err, /cannot be used with/)
+    assert.equal(calls().length, 0)
+  }
+})
+
+test('host cli: output dir and input file path validation rejects dangling symlinks, /config/, and control-char targets', async t => {
+  const { root, runCli, calls, clearCalls } = makeHostEnv(t)
+
+  // Dangling symlink ancestor -> refused upfront (exit 2, no stack trace, zero docker calls)
+  const dangling = path.join(root, 'dangling-link')
+  fs.symlinkSync(path.join(root, 'does-not-exist'), dangling)
+  for (const cmd of [
+    ['views', 'export', path.join(dangling, 'sub')],
+    ['views', 'export', path.join(dangling, 'nested', 'sub')],
+    ['restore', '--to', path.join(dangling, 'sub')],
+  ]) {
+    clearCalls()
+    const res = await runCli(cmd)
+    assert.equal(res.code, 2, JSON.stringify(cmd))
+    assert.match(res.err, /broken symbolic link/)
+    assert.equal(res.err.includes('at '), false, 'must not dump a stack trace')
+    assert.equal(calls().length, 0)
+  }
+
+  // Symlink-to-file ancestor and symlink-loop ancestor -> refused upfront (exit 2, zero docker calls)
+  const plainFile = path.join(root, 'plain.txt')
+  fs.writeFileSync(plainFile, 'x')
+  const fileLink = path.join(root, 'file-link')
+  fs.symlinkSync(plainFile, fileLink)
+  const loopA = path.join(root, 'loop-a')
+  const loopB = path.join(root, 'loop-b')
+  fs.symlinkSync(loopB, loopA)
+  fs.symlinkSync(loopA, loopB)
+  for (const badTarget of [path.join(fileLink, 'sub'), path.join(loopA, 'sub')]) {
+    clearCalls()
+    const res = await runCli(['views', 'export', badTarget])
+    assert.equal(res.code, 2, badTarget)
+    assert.equal(calls().length, 0)
+  }
+
+  // Live directory symlink ancestor still works cleanly!
+  const realDir = path.join(root, 'real-dir')
+  fs.mkdirSync(realDir)
+  const liveLink = path.join(root, 'live-link')
+  fs.symlinkSync(realDir, liveLink)
+  const liveViews = path.join(liveLink, 'exported')
+  const liveRestore = path.join(liveLink, 'nested', 'restored')
+  assert.equal((await runCli(['views', 'export', liveViews])).code, 0)
+  assert.ok(fs.existsSync(path.join(realDir, 'exported', 'copied.txt')))
+  assert.equal((await runCli(['restore', '--to', liveRestore])).code, 0)
+  assert.ok(fs.existsSync(path.join(realDir, 'nested', 'restored', 'copied.txt')))
+
+  // /config/ trailing slash and directory paths refused on the host (exit 2, zero docker calls)
+  for (const bad of [
+    ['backfill', 'lifelog', '--prompt', '/config/'],
+    ['backfill', 'lifelog', '--prompt', '/config///'],
+    ['backfill', 'lifelog', '--prompt', '/config/./'],
+    ['backfill', 'lifelog', '--prompt', '/config/prompts/'],
+    ['backfill', '--agent-file', '/config/'],
+  ]) {
+    clearCalls()
+    const res = await runCli(bad)
+    assert.equal(res.code, 2, JSON.stringify(bad))
+    assert.match(res.err, /must name a file inside \/config\//)
+    assert.equal(calls().length, 0)
+  }
+
+  // Clean symlink resolving to a filename with a control character (newline) -> refused (exit 2, zero docker calls)
+  const weirdFile = path.join(root, 'evil\nname.md')
+  fs.writeFileSync(weirdFile, 'prompt text\n', { mode: 0o644 })
+  const cleanLink = path.join(root, 'clean-link.md')
+  fs.symlinkSync(weirdFile, cleanLink)
+  for (const bad of [
+    ['backfill', 'lifelog', '--prompt', cleanLink],
+    ['backfill', '--agent-file', cleanLink],
+  ]) {
+    clearCalls()
+    const res = await runCli(bad)
+    assert.equal(res.code, 2, JSON.stringify(bad))
+    assert.match(res.err, /control characters/)
+    assert.equal(calls().length, 0)
+  }
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -1143,6 +1476,46 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   })
 }
 
+test('host cli signal: SIGINT mid docker cp removes container without spurious copy error', async t => {
+  for (const [label, argv] of [
+    ['restore', ['restore', '--to']],
+    ['views', ['views', 'export']],
+  ]) {
+    const { root, baseEnv, calls, setState } = makeHostEnv(t)
+    const readyFile = path.join(root, `ready-cp-${label}`)
+    setState({ run: { code: 0 }, cp: { delayMs: 30_000, readyFile, code: 0 } })
+    const dest = path.join(root, `dest-cp-${label}`)
+    let stderr = ''
+
+    const child = spawn(process.execPath, [HOST_CLI, ...argv, dest], {
+      env: baseEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    child.stderr.on('data', chunk => (stderr += chunk))
+    const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })))
+    atEnd(t, async () => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+      await exited
+    })
+
+    const deadline = Date.now() + 10_000
+    while (!fs.existsSync(readyFile) && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 20))
+    }
+    assert.equal(fs.existsSync(readyFile), true, `fake docker cp (${label}) did not start in time`)
+
+    child.kill('SIGINT')
+    const result = await exited
+    assert.notEqual(result.code, 0)
+    assert.equal(stderr.includes('failed to copy'), false, `unexpected copy error on SIGINT (${label}): ${stderr}`)
+    const recorded = calls()
+    const runCall = recorded.find(c => c.args.includes('run'))
+    const rmCall = recorded.find(c => c.args[0] === 'rm' && c.args[1] === '-f')
+    assert.ok(runCall && rmCall, `expected docker rm -f cleanup after SIGINT mid cp (${label})`)
+    assert.equal(rmCall.args[2], runCall.args[runCall.args.indexOf('--name') + 1])
+  }
+})
+
 // ---------------------------------------------------------------------------------------------
 // Real Docker Compose integration tests (skipped when Docker or cached node image unavailable)
 
@@ -1237,6 +1610,23 @@ test('host cli real docker: stray COMPOSE_* cleared, .env governs from another C
   const refusedBi = await runReal(['build-image'])
   assert.equal(refusedBi.code, 2)
   assert.match(refusedBi.err, /scooter stop runner/)
+
+  // Running one-off `bridge` container must NOT make stopped `bridge` service look running to `ps` or `backup`.
+  const oneOffName = `${project}-oneoff-bridge`
+  try {
+    const startOneOff = await docker.compose(
+      ['run', '-d', '--no-deps', '--name', oneOffName, 'bridge', 'node', '-e', 'setTimeout(() => {}, 30000)'],
+      { output: 'capture' },
+    )
+    assert.equal(startOneOff.code, 0, startOneOff.stderr)
+    const psWithOneOff = await docker.ps()
+    assert.equal(psWithOneOff.get('bridge')?.state, 'exited')
+    const refusedBackup = await runReal(['backup'])
+    assert.equal(refusedBackup.code, 2)
+    assert.match(refusedBackup.err, /scooter start bridge/)
+  } finally {
+    await docker.removeContainer(oneOffName)
+  }
 
   // Fact 2: change runner.env and run `scooter restart runner` -> reloaded env in new container
   fs.writeFileSync(path.join(scooterDir, 'runner.env'), 'OPENROUTER_API_KEY=sk-reloaded\n')

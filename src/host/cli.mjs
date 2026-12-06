@@ -393,7 +393,7 @@ export async function main(
           const check = validateEnvFile(scooterDir, side)
           envChecks[side] = check
           if (check.ok) {
-            stdout.write(`ok    ${side}.env: valid, mode 0600 (no group or other access)\n`)
+            stdout.write(`ok    ${side}.env: valid, mode ${check.mode} (no group or other access)\n`)
           } else {
             hostFailed = true
             stdout.write(`fail  ${side}.env: ${check.problems.join('; ')}\n`)
@@ -401,7 +401,7 @@ export async function main(
           }
         }
 
-        if (!avail.ok || !envChecks.runner.readableForCompose) {
+        if (!avail.ok || !envChecks.runner.safeForCompose) {
           stdout.write('\nHost checks failed; skipped runner container checks.\n')
           return EXIT_FAILED
         }
@@ -537,6 +537,7 @@ export async function main(
             validateHostOutputDir(dest, cwd)
             fs.mkdirSync(path.dirname(dest), { recursive: true })
             const cpRes = await docker.copyFromContainer(containerName, '/tmp/restore/.', dest)
+            if (signal?.aborted) return EXIT_FAILED
             if (cpRes.code !== 0) {
               stderr.write(`scooter restore: failed to copy restored files to ${dest}: ${cpRes.stderr.trim() || `exit code ${cpRes.code}`}\n`)
               return EXIT_FAILED
@@ -575,6 +576,22 @@ export async function main(
     .option('--hold-live', 'Hold live runs and scheduled tasks until the job finishes')
     .option('--prompt <file>', 'Prompt file (host path or /config/...)')
     .option('--agent-file <file>', 'Agent definition YAML file (host path or /config/...)')
+    .hook('preSubcommand', (thisCommand, subcommand) => {
+      const parentOpts = thisCommand.opts()
+      for (const [key, flag] of [
+        ['from', '--from'],
+        ['skills', '--skills'],
+        ['writes', '--writes'],
+        ['empty', '--empty'],
+        ['holdLive', '--hold-live'],
+        ['prompt', '--prompt'],
+        ['agentFile', '--agent-file'],
+      ]) {
+        if (parentOpts[key] !== undefined && parentOpts[key] !== false) {
+          throw new UsageError(`backfill ${subcommand.name()}: ${flag} cannot be used with "scooter backfill ${subcommand.name()}"`)
+        }
+      }
+    })
     .action(
       wrap('backfill', async (agent, opts) => {
         if (opts.agentFile === undefined && agent === undefined) {
@@ -755,8 +772,11 @@ export async function main(
             stderr.write(`scooter views export: failed to start container: ${runRes.stderr.trim() || `exit code ${runRes.code}`}\n`)
             return EXIT_FAILED
           }
+          // Re-check destination before copying in case something appeared while container started.
+          validateHostOutputDir(dest, cwd)
           fs.mkdirSync(path.dirname(dest), { recursive: true })
           const cpRes = await docker.copyFromContainer(containerName, `/data/agents/${agent}/views/.`, dest)
+          if (signal?.aborted) return EXIT_FAILED
           if (cpRes.code !== 0) {
             stderr.write(`scooter views export: failed to copy /data/agents/${agent}/views to ${dest}: ${cpRes.stderr.trim() || `exit code ${cpRes.code}`}\n`)
             return EXIT_FAILED
@@ -817,6 +837,10 @@ export async function main(
   try {
     await program.parseAsync(argv, { from: 'user' })
   } catch (error) {
+    if (error instanceof UsageError) {
+      stderr.write(`scooter ${error.message}\n`)
+      return EXIT_USAGE
+    }
     if (error instanceof CommanderError) {
       if (error.code === 'commander.helpDisplayed' || (error.code === 'commander.help' && error.exitCode === 0)) return 0
       if (error.code === 'commander.unknownCommand') {

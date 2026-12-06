@@ -68,9 +68,32 @@ export function formatContainerState(info) {
   return lower
 }
 
+// True when a `docker compose ps --format json` record is a one-off `docker compose run` container
+// (`com.docker.compose.oneoff=True` in `Labels`), which should not affect Compose service state.
+function isOneOffContainer(raw) {
+  const labels = raw.Labels ?? raw.labels
+  if (typeof labels === 'string') {
+    for (const part of labels.split(',')) {
+      const eq = part.indexOf('=')
+      if (eq === -1) continue
+      const key = part.slice(0, eq).trim()
+      const value = part.slice(eq + 1).trim().toLowerCase()
+      if (key === 'com.docker.compose.oneoff' && value === 'true') return true
+    }
+    return false
+  }
+  if (labels && typeof labels === 'object' && !Array.isArray(labels)) {
+    const value = labels['com.docker.compose.oneoff']
+    if (typeof value === 'boolean') return value
+    if (typeof value === 'string') return value.trim().toLowerCase() === 'true'
+  }
+  return false
+}
+
 // Parses `docker compose ps --all --format json` output.
 // Compose v5.8.0 outputs 0 bytes when no containers exist, and NDJSON (one JSON object per line)
-// otherwise; older versions can output a JSON array. Handles all three forms.
+// otherwise; older versions can output a JSON array. Handles all three forms and ignores one-off
+// `compose run` containers (`com.docker.compose.oneoff=True`).
 // Returns a Map from service name to `{ service, state, status, health, name }`.
 export function parseComposePs(stdout) {
   const text = stdout.trim()
@@ -90,6 +113,7 @@ export function parseComposePs(stdout) {
   const byService = new Map()
   for (const raw of records) {
     if (!raw || typeof raw !== 'object') continue
+    if (isOneOffContainer(raw)) continue
     const service = raw.Service ?? raw.service
     if (typeof service !== 'string' || service === '') continue
     const entry = {

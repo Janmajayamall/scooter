@@ -170,24 +170,41 @@ export function validateHostOutputDir(targetPath, callerCwd) {
     if (error.code !== 'ENOENT') {
       throw new UsageError(`cannot inspect target directory ${resolved} (${error.code ?? error.name})`)
     }
-    // Walk up to the nearest existing ancestor and verify it is a directory.
+    // Walk up to the nearest existing ancestor and verify it is (or resolves to) a directory.
+    // Inspect with lstat first so broken symlinks aren't mistaken for non-existent directories.
     let ancestor = path.dirname(resolved)
     while (true) {
+      let ancLstat
       try {
-        const ancStat = fs.statSync(ancestor)
-        if (!ancStat.isDirectory()) {
-          throw new UsageError(`cannot create ${resolved}: ${ancestor} is not a directory`)
-        }
-        break
+        ancLstat = fs.lstatSync(ancestor)
       } catch (ancError) {
-        if (ancError instanceof UsageError) throw ancError
+        if (ancError.code === 'ENOTDIR') {
+          throw new UsageError(`cannot create ${resolved}: a parent component of ${ancestor} is not a directory`)
+        }
         if (ancError.code !== 'ENOENT') {
           throw new UsageError(`cannot inspect parent directory ${ancestor} (${ancError.code ?? ancError.name})`)
         }
         const parent = path.dirname(ancestor)
         if (parent === ancestor) break
         ancestor = parent
+        continue
       }
+      if (ancLstat.isSymbolicLink()) {
+        let ancStat
+        try {
+          ancStat = fs.statSync(ancestor)
+        } catch (statError) {
+          throw new UsageError(`cannot create ${resolved}: ${ancestor} is a broken symbolic link (${statError.code ?? statError.name})`)
+        }
+        if (!ancStat.isDirectory()) {
+          throw new UsageError(`cannot create ${resolved}: ${ancestor} does not resolve to a directory`)
+        }
+        break
+      }
+      if (!ancLstat.isDirectory()) {
+        throw new UsageError(`cannot create ${resolved}: ${ancestor} is not a directory`)
+      }
+      break
     }
     return resolved
   }
@@ -206,65 +223,156 @@ export function validateHostOutputDir(targetPath, callerCwd) {
 // Allowed read-only git subcommands for `scooter history`.
 export const ALLOWED_GIT_SUBCOMMANDS = new Set(['log', 'show', 'diff', 'status', 'cat-file', 'tag', 'rev-parse', 'shortlog'])
 
-// Git flags that can execute code, write files, override config, or escape `/data/agents/<agent>`.
-const FORBIDDEN_GIT_FLAGS = [
-  '-c',
-  '-C',
+// Git flags that can execute code, write files, read arbitrary files, override config, or escape
+// `/data/agents/<agent>`. Long flags are matched by prefix (>= 2 chars) so git's `parseopt`
+// prefix abbreviations cannot slip past any blocked flag.
+const FORBIDDEN_GIT_LONG_FLAGS = [
+  '--config',
   '--config-env',
   '--exec',
   '--exec-path',
   '--ext-diff',
   '--textconv',
+  '--filters',
   '--output',
   '--no-index',
   '--git-dir',
+  '--git-common-dir',
+  '--git-path',
+  '--resolve-git-dir',
   '--work-tree',
   '--upload-pack',
   '--receive-pack',
   '--paginate',
+  '--pathspec-from-file',
 ]
 
-// Flags on `git tag` that create, delete, sign, edit, or verify tags instead of listing them.
-const FORBIDDEN_TAG_FLAGS = [
-  '-a',
-  '--annotate',
-  '-s',
-  '--sign',
-  '-u',
-  '--local-user',
-  '-f',
-  '--force',
-  '-d',
-  '--delete',
-  '-v',
-  '--verify',
-  '-m',
-  '--message',
-  '-F',
-  '--file',
+// Short flags that override config, change directory, or read arbitrary host/container files
+// (such as `-O<orderfile>` in `diff`/`log`/`show`).
+const FORBIDDEN_GIT_SHORT_FLAGS = ['-c', '-C', '-O']
+
+// Boolean diff/log short flags that git lets callers cluster before `-O`/`-c`/`-C` (e.g. `-pO/etc/hosts`).
+const CLUSTERED_FORBIDDEN_SHORT = /^-[puRzabwqsmtrW]+[OcC]/
+
+// Strict allowlist of pure read-only listing flags on `git tag`.
+const TAG_BOOL_FLAGS = new Set([
+  '-l',
+  '--list',
+  '-i',
+  '--ignore-case',
+  '--no-ignore-case',
+  '--omit-empty',
+  '--no-omit-empty',
+  '--no-column',
+  '--no-color',
+  '--no-sort',
+  '--no-points-at',
+  '--no-format',
+])
+
+// Optional-value flags on `git tag`: git requires `=` or attached digits (`-n5`), never a
+// separate argv element. Never skip the next argument for these.
+const TAG_OPTARG_LONG_FLAGS = new Set(['--color', '--column'])
+
+// Listing filter/format flags on `git tag` that accept `--flag=value` or `--flag <non-flag>`.
+const TAG_VALUE_FLAGS = new Set([
+  '--contains',
+  '--no-contains',
+  '--merged',
+  '--no-merged',
+  '--points-at',
+  '--sort',
+  '--format',
+])
+
+// Strict allowlist of pure read-only flags on `git cat-file` (never `--filters`, `--textconv`, or `--path`).
+const CAT_FILE_BOOL_FLAGS = new Set([
   '-e',
-  '--edit',
-  '--cleanup',
-  '--create-reflog',
-]
+  '-p',
+  '-t',
+  '-s',
+  '-z',
+  '-Z',
+  '--allow-unknown-type',
+  '--no-allow-unknown-type',
+  '--use-mailmap',
+  '--no-use-mailmap',
+  '--mailmap',
+  '--no-mailmap',
+  '--batch-all-objects',
+  '--buffer',
+  '--no-buffer',
+  '--follow-symlinks',
+  '--no-follow-symlinks',
+  '--unordered',
+  '--no-unordered',
+])
 
-// Short-flag cluster check (e.g. `-ad` or `-fd`) for `git tag`.
-const FORBIDDEN_TAG_SHORT_CHARS = new Set(['a', 's', 'u', 'f', 'd', 'v', 'm', 'F', 'e'])
+const CAT_FILE_OPTARG_LONG_FLAGS = new Set(['--batch', '--batch-check'])
 
-function matchesFlag(arg, flagList) {
-  for (const flag of flagList) {
-    if (arg === flag || arg.startsWith(`${flag}=`)) return flag
-    if (flag.length === 2 && flag.startsWith('-') && !flag.startsWith('--') && arg.startsWith(flag) && arg.length > 2) {
-      // Catches attached short option values like `-ccore.pager=...` or `-C/etc`
-      if (flag === '-c' || flag === '-C') return flag
+// Non-path flags on `log`/`show`/`shortlog` whose next separate argument is a search pattern,
+// format, date, or ref filter rather than a filesystem path.
+const NON_PATH_VALUE_FLAGS = new Set([
+  '--grep',
+  '--author',
+  '--committer',
+  '--format',
+  '--pretty',
+  '--since',
+  '--after',
+  '--until',
+  '--before',
+  '--date',
+  '--decorate-refs',
+  '--decorate-refs-exclude',
+  '--glob',
+  '--exclude',
+  '-S',
+  '-G',
+  '-n',
+  '--max-count',
+  '--skip',
+  '--group',
+])
+
+function matchesForbiddenGitFlag(arg, sub) {
+  if (!arg.startsWith('-') || arg === '-' || arg === '--') return null
+  if (!arg.startsWith('--')) {
+    for (const flag of FORBIDDEN_GIT_SHORT_FLAGS) {
+      if (arg === flag || arg.startsWith(flag)) return flag
+    }
+    if ((sub === 'diff' || sub === 'log' || sub === 'show' || sub === 'shortlog') && CLUSTERED_FORBIDDEN_SHORT.test(arg)) {
+      return arg
+    }
+    return null
+  }
+  const eqIdx = arg.indexOf('=')
+  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx)
+  const name = flagPart.slice(2)
+  // Exact `--text` is a legitimate diff/log/show option, not an abbreviation of `--textconv`.
+  // (`cat-file` has its own strict allowlist and rejects `--text` anyway.)
+  if (arg === '--text' && sub !== 'cat-file') return null
+  if (name.length >= 2) {
+    for (const forbidden of FORBIDDEN_GIT_LONG_FLAGS) {
+      if (forbidden.slice(2).startsWith(name)) return forbidden
     }
   }
   return null
 }
 
+// True when a non-flag argument names an absolute path or contains a `..` path component
+// (including after git `:(...)` pathspec magic or `<rev>:`), while still allowing revision
+// ranges like `HEAD~1..HEAD`, `origin/main..HEAD`, `..HEAD`, or `HEAD..`.
+function isOutsideRepoPath(arg) {
+  const stripped = arg.replace(/^:\([^)]*\)/, '')
+  return stripped.startsWith('/') || /(?:^|[:/])\.\.(?:\/|$)/.test(stripped)
+}
+
 // Validates git arguments for `scooter history`.
-// Enforces a strict read-only subcommand allowlist, blocks config/exec/output/escape flags across
-// all subcommands, and restricts `git tag` to listing only.
+// Enforces a strict read-only subcommand allowlist, blocks config/exec/output/file-read/escape
+// flags (including `parseopt` prefix abbreviations) across all subcommands, enforces strict
+// read-only flag allowlists on `tag` (with forced `--list`) and `cat-file`, and rejects
+// out-of-repo paths so `git diff` cannot implicitly activate `--no-index`.
 export function validateHistoryGitArgs(args) {
   if (!Array.isArray(args) || args.length === 0) return ['log', '--stat']
   for (const arg of args) {
@@ -278,63 +386,97 @@ export function validateHistoryGitArgs(args) {
       `git subcommand "${sub}" is not allowed in scooter history; allowed read-only subcommands: ${[...ALLOWED_GIT_SUBCOMMANDS].join(', ')}`,
     )
   }
+
   let afterDoubleDash = false
-  for (const arg of rest) {
-    if (arg === '--') {
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]
+    if (!afterDoubleDash && arg === '--') {
       afterDoubleDash = true
       continue
     }
     if (!afterDoubleDash && arg.startsWith('-')) {
-      const bad = matchesFlag(arg, FORBIDDEN_GIT_FLAGS)
+      const bad = matchesForbiddenGitFlag(arg, sub)
       if (bad !== null) {
         throw new UsageError(`git flag "${arg}" is not allowed in scooter history`)
+      }
+      continue
+    }
+    if (sub === 'diff' || sub === 'status') {
+      if (isOutsideRepoPath(arg)) {
+        throw new UsageError(`path "${arg}" is not allowed in scooter history: paths must stay inside the agent repository`)
+      }
+    } else if (sub === 'log' || sub === 'show' || sub === 'shortlog') {
+      const prev = i > 0 ? rest[i - 1] : null
+      const precededByValueFlag = !afterDoubleDash && prev !== null && NON_PATH_VALUE_FLAGS.has(prev)
+      if (!precededByValueFlag && isOutsideRepoPath(arg)) {
+        throw new UsageError(`path "${arg}" is not allowed in scooter history: paths must stay inside the agent repository`)
       }
     }
   }
 
   if (sub === 'tag') {
-    let listing = false
+    let explicitList = false
     let positional = 0
     let tagAfterDash = false
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i]
-      if (arg === '--') {
+      if (!tagAfterDash && arg === '--') {
         tagAfterDash = true
         continue
       }
-      if (!tagAfterDash && arg.startsWith('-')) {
-        const bad = matchesFlag(arg, FORBIDDEN_TAG_FLAGS)
-        if (bad !== null) {
-          throw new UsageError(`"git tag ${arg}" is not allowed in scooter history: only listing tags is permitted`)
-        }
-        if (!arg.startsWith('--')) {
-          for (const ch of arg.slice(1)) {
-            if (FORBIDDEN_TAG_SHORT_CHARS.has(ch)) {
-              throw new UsageError(`"git tag ${arg}" is not allowed in scooter history: only listing tags is permitted`)
-            }
+      if (tagAfterDash || !arg.startsWith('-') || arg === '-') {
+        positional++
+        continue
+      }
+      if (TAG_BOOL_FLAGS.has(arg)) {
+        if (arg === '-l' || arg === '--list') explicitList = true
+        continue
+      }
+      if (arg === '-n' || /^-n\d+$/.test(arg)) {
+        // Optional numeric argument must be attached (`-n5`); never skip the next argv element.
+        continue
+      }
+      const eqIdx = arg.indexOf('=')
+      const flagName = eqIdx === -1 ? arg : arg.slice(0, eqIdx)
+      if (TAG_OPTARG_LONG_FLAGS.has(flagName)) {
+        // Optional value (`--color=<when>`, `--column=<style>`); never skip the next argv element.
+        continue
+      }
+      if (TAG_VALUE_FLAGS.has(flagName)) {
+        if (eqIdx === -1) {
+          if (i + 1 < rest.length && !rest[i + 1].startsWith('-')) {
+            i++
+          } else if (flagName === '--sort' || flagName === '--format') {
+            throw new UsageError(`"git tag ${arg}" requires a value (use ${flagName}=<value> if it starts with "-")`)
           }
         }
-        if (arg === '-l' || arg === '--list' || arg.startsWith('--list=')) listing = true
-        // Skip the value of known list-filter options that take a separate argument so it is not
-        // miscounted as a tag-creation name.
-        if (['--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--sort', '--format', '--color', '--column', '-n'].includes(arg)) {
-          i++
-        }
-      } else {
-        positional++
+        continue
       }
+      throw new UsageError(`"git tag ${arg}" is not allowed in scooter history: only listing tags is permitted`)
     }
-    // `git tag <name>` without `-l`/`--list` creates a tag!
-    if (positional > 0 && !listing) {
+    if (positional > 0 && !explicitList) {
       throw new UsageError('creating tags is not allowed in scooter history; use "scooter history tag -l <pattern>" to filter tags')
     }
+    // Unconditionally force list mode so git itself rejects any non-listing behavior.
+    if (rest[0] !== '-l' && rest[0] !== '--list') {
+      return ['tag', '--list', ...rest]
+    }
+    return args
   }
 
   if (sub === 'cat-file') {
+    let catAfterDash = false
     for (const arg of rest) {
-      if (arg === '--filters' || arg === '--textconv') {
-        throw new UsageError(`git flag "${arg}" is not allowed in scooter history`)
+      if (!catAfterDash && arg === '--') {
+        catAfterDash = true
+        continue
       }
+      if (catAfterDash || !arg.startsWith('-') || arg === '-') continue
+      if (CAT_FILE_BOOL_FLAGS.has(arg)) continue
+      const eqIdx = arg.indexOf('=')
+      const flagName = eqIdx === -1 ? arg : arg.slice(0, eqIdx)
+      if (CAT_FILE_OPTARG_LONG_FLAGS.has(flagName)) continue
+      throw new UsageError(`git flag "${arg}" is not allowed in scooter history`)
     }
   }
 
@@ -353,8 +495,9 @@ export function resolveContainerInputFile(givenPath, { flag, scooterDir, callerC
   }
   if (givenPath === '/config' || givenPath.startsWith('/config/')) {
     const normalized = path.posix.normalize(givenPath)
-    if (normalized === '/config' || !normalized.startsWith('/config/')) {
-      throw new UsageError(`${flag} "${givenPath}" must stay inside /config/`)
+    const trimmed = normalized.replace(/\/+$/, '')
+    if (trimmed === '/config' || !trimmed.startsWith('/config/') || normalized.endsWith('/')) {
+      throw new UsageError(`${flag} "${givenPath}" must name a file inside /config/`)
     }
     return { containerPath: normalized, volume: null }
   }
@@ -367,6 +510,9 @@ export function resolveContainerInputFile(givenPath, { flag, scooterDir, callerC
     stat = fs.statSync(realFile)
   } catch (error) {
     throw new UsageError(`${flag} ${givenPath} can't be read (${error.code ?? error.name})`)
+  }
+  if (CONTROL_CHARS.test(realFile)) {
+    throw new UsageError(`${flag} ${givenPath} resolves to a path containing control characters`)
   }
   if (!stat.isFile()) {
     throw new UsageError(`${flag} ${givenPath} isn't a regular file`)
