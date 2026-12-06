@@ -295,7 +295,7 @@ test("backfill command: it runs as the runner's user where that user is there, a
   const runner = { 'scooter-runner': { uid: 10002, gid: 10002 } }
   // As root, or any user but the runner's: the reason, and the Docker command to run.
   for (const uid of [0, 1000]) {
-    assert.equal(await wrongUser({ proc: proc(runner), uid }), `backfill writes the job into the runner's folder, so it runs as scooter-runner, not as uid ${uid}: docker compose run --rm runner backfill …`)
+    assert.equal(await wrongUser({ proc: proc(runner), uid }), `backfill writes the job into the runner's folder, so it runs as scooter-runner, not as uid ${uid}: scooter backfill …`)
   }
   // As the runner's user, and where that user isn't there, as in development: it runs.
   assert.equal(await wrongUser({ proc: proc(runner), uid: 10002 }), null)

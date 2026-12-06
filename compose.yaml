@@ -1,15 +1,14 @@
 # Scooter in Docker Compose: one image, two services, and no published port.
+# Manage everything through the host `scooter` CLI (`src/host/cli.mjs`):
 #
-#   cp bridge.env.example bridge.env && cp runner.env.example runner.env
-#   chmod 600 bridge.env runner.env              then fill them in
-#   docker compose build
-#   docker compose run --rm build-image          the VM image pi runs in, into the data volume
-#   docker compose up -d
-#   docker compose run --rm runner doctor        what the runner has, and how to enable KVM
+#   scooter init              creates bridge.env, runner.env (mode 0600), and .env for KVM
+#   scooter build             builds the Docker image
+#   scooter build-image       builds the VM image pi runs in, into the data volume
+#   scooter start             starts bridge and runner
+#   scooter doctor            checks Docker, env files, what the runner has, and KVM
 #
-# Other commands run the same way: `docker compose run --rm bridge pair`, `… bridge status`,
-# `… bridge backup-init`, `… runner backfill lifelog --skills people`, `… bridge restore` with both
-# stopped.
+# Other commands: `scooter pair`, `scooter status`, `scooter backup-init`,
+# `scooter backfill lifelog --skills people`, `scooter restore` (with services stopped).
 #
 # - **The data.** One volume, `data`, holds the whole data folder, at /data in every container.
 #   A new volume starts as a copy of the image's /data, whose folders have the owners and modes
@@ -21,13 +20,13 @@
 # - **The env files**, bridge.env and runner.env beside this file, each given to its own service
 #   alone.
 # - **KVM.** This file runs pi's VMs under emulation, which works everywhere and is about ten
-#   times slower. To use KVM, add the file of your case, by naming both in COMPOSE_FILE in a .env
-#   file beside this one, which every `docker compose` command here then reads:
+#   times slower. `scooter init` detects /dev/kvm and rootful vs rootless Docker and writes
+#   COMPOSE_FILE into .env beside this file:
 #     compose.kvm.yaml            rootful Docker, the usual install: COMPOSE_FILE=compose.yaml:compose.kvm.yaml
 #     compose.kvm-rootless.yaml   rootless Docker, with the udev rule it describes
-#   `docker compose run --rm runner doctor` says which case applies.
+#   `scooter doctor` says which case applies.
 # - **build-image** runs as root, with the privileges Gondolin's builder needs to make its chroot,
-#   in a container of its own that `docker compose up` doesn't start.
+#   in a container of its own that `scooter start` doesn't start.
 
 name: scooter
 
@@ -72,10 +71,10 @@ services:
       - data:/data
       - ./config:/config:ro
 
-  # `docker compose run --rm build-image`, after installing and after each upgrade, with the
-  # runner stopped. As root, Gondolin's builder makes a chroot with /proc and /dev mounted
-  # in it, which a container may do only when privileged: under rootful Docker that has root
-  # privileges on the host.
+  # `scooter build-image`, after installing and after each upgrade, with the
+  # runner stopped (`scooter stop runner`). As root, Gondolin's builder makes a chroot with /proc
+  # and /dev mounted in it, which a container may do only when privileged: under rootful Docker
+  # that has root privileges on the host.
   build-image:
     <<: *scooter
     profiles: [build-image]

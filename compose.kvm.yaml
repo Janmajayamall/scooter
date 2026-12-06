@@ -1,12 +1,12 @@
 # KVM for pi's VMs under rootful Docker, the usual install, added to compose.yaml.
-# In a .env file beside compose.yaml:
+# `scooter init` writes this into .env beside compose.yaml automatically:
 #
 #   COMPOSE_FILE=compose.yaml:compose.kvm.yaml
 #   KVM_GID=<the host's kvm group id: getent group kvm | cut -d: -f3>
 #
 # The runner gets the host's /dev/kvm, and reaches it through the kvm group: Ubuntu's
-# device rules leave the group's access alone. Then `docker compose up -d`, and
-# `docker compose run --rm runner doctor` reports KVM.
+# device rules leave the group's access alone. Then `scooter restart runner`, and
+# `scooter doctor` reports KVM.
 
 services:
   runner:

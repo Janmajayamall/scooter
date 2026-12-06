@@ -21,7 +21,7 @@ In `bridge.env`. Without `RESTIC_REPOSITORY` backups are off; the backup setting
 | `FORCE_CHECK` | `0` | `0` or `1`. `1` runs `restic check` after every backup, not only on Sundays |
 | `RESTORE_TARGET` | `/` | Where `restore` puts what it restores, an absolute path: each folder at this folder joined with the path it was backed up from, so `/` puts it back |
 
-`FORCE_CHECK` and `RESTORE_TARGET` are settings like any other, so the environment wins over the file: `docker compose run --rm -e RESTORE_TARGET=/tmp/look bridge restore` works for one restore. `bridge.env` and `runner.env` aren't backed up; the owner keeps `RESTIC_PASSWORD` in a password manager, since without it no backup can be read.
+`FORCE_CHECK` and `RESTORE_TARGET` are settings like any other, so the environment wins over the file: `scooter restore --to <host-dir>` sets `RESTORE_TARGET=/tmp/restore` on a temporary bridge container, copies the restored contents out to `<host-dir>`, and removes the container afterwards. `bridge.env` and `runner.env` aren't backed up; the owner keeps `RESTIC_PASSWORD` in a password manager, since without it no backup can be read.
 
 ## Running restic
 
@@ -80,7 +80,7 @@ The runner writes in what a backup holds outside a run, without looking for `bac
 - **Nightly** at `BACKUP_TIME`: the next backup is `nextLocalTime` of `BACKUP_TIME` in `SCOOTER_TZ` ([Time](shared-code.md#time)), worked out at the start and after each backup. So a bridge started after the day's time backs up the next day, a time that comes twice when the clocks go back comes due once, and a skipped one at the jump. The bridge sleeps until that instant, and sleeps again if the clock was set back meanwhile. *Cost:* a machine that sleeps through the time backs up when it wakes, late.
 - **`SIGUSR1`** is the one way to ask for a backup: it starts one at any time, `BACKUP_TIME=off` or not, and one during a backup joins it, whatever started it.
 - **Backups off.** Without `RESTIC_REPOSITORY`, backups are off, with a warning at startup (`backup.off`) instead of failing every night; `SIGUSR1` is logged and does nothing, and `scooter status` says they are off.
-- **`SIGUSR1` is for the bridge alone.** The bridge listens for it from its start, since without a listener Node answers it by opening its debugger; it can't take `--disable-sigusr1`, with which its own listener isn't called. The email reader ignores it ([The email reader](email.md#the-email-reader)). How to send it is in the README's [Backups and restore](../../README.md#backups-and-restore).
+- **`SIGUSR1` is for the bridge alone.** The bridge listens for it from its start, since without a listener Node answers it by opening its debugger; it can't take `--disable-sigusr1`, with which its own listener isn't called. The email reader ignores it ([The email reader](email.md#the-email-reader)). `scooter backup` verifies `bridge` is running and sends `SIGUSR1` to it ([Backups and restore](../../README.md#backups-and-restore)).
 
 ## What the bridge keeps of a backup
 
@@ -93,7 +93,7 @@ The runner writes in what a backup holds outside a run, without looking for `bac
 
 ## Restore
 
-`restore [snapshot] [--force]` restores the latest snapshot, the newest with the host and the tag `scooter`, unless one is named.
+`scooter restore [snapshot] [--force]` restores the latest snapshot, the newest with the host and the tag `scooter`, unless one is named. On the host, `scooter restore` refuses with exit code 2 (naming `scooter stop`) if either `bridge` or `runner` is active. To inspect a backup without touching live data, `scooter restore [snapshot] --to <host-dir>` refuses `--force` and non-empty or symlink host targets, runs a uniquely named temporary bridge container with `RESTORE_TARGET=/tmp/restore`, copies `/tmp/restore/.` out to `<host-dir>`, and always removes the container in `finally` (including on error or signal); services may keep running.
 
 - **Only a snapshot whose folders are those of one data folder** is restored, whatever its tags say. It is one call, `restic restore <id>:<that folder> --target <RESTORE_TARGET>/<that folder>`, limited to the snapshot's folders by `--include`, with `--delete` and `--ownership-by-name`, and without a cache.
 - **The destination** is each folder the snapshot holds, at `RESTORE_TARGET` joined with the path it was backed up from; one that isn't there, or is an empty folder, is empty. A destination that isn't empty is refused without `--force`.
@@ -101,7 +101,7 @@ The runner writes in what a backup holds outside a run, without looking for `bac
 - **Owners and modes.** The folders between, `runner/` and `exchange/`, get the owners and modes they had, and every file its owner by name, so a restore into an image or machine whose users have different numeric uids gets them right. *Why:* restoring each folder on its own, `<id>:<folder>`, would make a new one root's, 0700, which the runner couldn't enter. The data folder, if restore makes it, gets its mode of [Folders and their owners](../ARCHITECTURE.md#folders-and-their-owners).
 - **It refuses**, with exit code 2, and asks nothing of restic but the listing of snapshots:
   - to write into the data folder of `DATA_DIR` while the bridge or a runner holds its socket ([One service per data folder](shared-code.md#one-service-per-data-folder)). Restoring elsewhere, with `RESTORE_TARGET`, the services may run;
-  - as root, while any of Scooter's three users isn't there, whatever the target, and says to run restore in Scooter's Docker image (`docker compose run --rm bridge restore`). *Why:* restic gives a file whose owner's name isn't a user there to root, and says nothing, so a restore without Scooter's users would leave the runner unable to enter the agent's folder, and wacli its own. Not root, no file gets another owner, and it goes on;
+  - as root, while any of Scooter's three users isn't there, whatever the target, and says to run `scooter restore` (which runs in Scooter's Docker image where Scooter's users are defined). *Why:* restic gives a file whose owner's name isn't a user there to root, and says nothing, so a restore without Scooter's users would leave the runner unable to enter the agent's folder, and wacli its own. Not root, no file gets another owner, and it goes on;
   - while `runner/` or `exchange/` in the destination is a link, or isn't a folder, looked at without following a link. *Why:* restic replaces a link at a folder it restores, or inside one, but follows one at a folder between, writing and deleting where it leads. One that isn't there is fine: restic makes it. The data folder itself, and the folders above it, may be links: where the data lives is the owner's choice, as `RESTORE_TARGET` is.
 - It exits with 0 once restored, and 1 when restic fails.
 - *Cost:* a snapshot made with another `DATA_DIR` is restored at that one, under `RESTORE_TARGET`; moving it is the owner's. Nothing keeps a service from starting during a restore: the README says to stop both. A restore as root only to look at a backup elsewhere needs Scooter's users too, which Scooter's Docker image defines.

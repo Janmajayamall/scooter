@@ -79,7 +79,7 @@ export const COMMANDS = {
   'build-image': {
     side: 'host',
     usage: 'build-image',
-    where: 'build-image container: docker compose run --rm build-image',
+    where: 'build-image container (via scooter build-image)',
     summary: 'Build the VM image that pi runs in',
     load: async () => (await import('./runner/sandbox/image.mjs')).runBuildImage,
   },

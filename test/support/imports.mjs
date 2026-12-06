@@ -185,6 +185,8 @@ const PROC = 'src/common/proc.mjs'
 const PATHS = 'src/common/paths.mjs'
 const SETTINGS = 'src/common/settings.mjs'
 const RUNNER_CONFIG = 'src/runner/config.mjs'
+const HOST_DOCKER = 'src/host/docker.mjs'
+const SANDBOX_IMAGE = 'src/runner/sandbox/image.mjs'
 
 // What `src/mail` may import from `src/common` (rule 3).
 const MAIL_COMMON = ['src/common/files.mjs', 'src/common/limits.mjs', 'src/common/log.mjs']
@@ -196,11 +198,13 @@ const MAY_IMPORT = {
   runner: ['runner', 'common'],
   mail: ['mail', 'common'],
   ops: ['ops', 'common'],
+  host: ['host', 'common'],
 }
 
 // The third-party libraries, and where each may be imported.
 const LIBRARIES = {
-  yaml: file => file === RUNNER_CONFIG,
+  commander: file => areaOf(file) === 'host',
+  yaml: file => file === RUNNER_CONFIG || areaOf(file) === 'host',
   '@earendil-works/gondolin': file => file.startsWith('src/runner/sandbox/'),
   imapflow: file => areaOf(file) === 'mail',
   'postal-mime': file => areaOf(file) === 'mail',
@@ -243,7 +247,7 @@ export function checkImportRules(files) {
       if (!specifier.startsWith('.')) {
         const library = packageOf(specifier)
         if (!Object.hasOwn(LIBRARIES, library)) {
-          violations.push(`${file}: imports ${specifier}, which is neither a node: module nor one of the four libraries`)
+          violations.push(`${file}: imports ${specifier}, which is neither a node: module nor one of the allowed libraries`)
         } else if (!LIBRARIES[library](file)) {
           violations.push(`${file}: ${library} may not be imported here`)
         }
@@ -290,6 +294,9 @@ export function checkImportRules(files) {
       }
       if (/(^|\/)mail\/reader\.mjs$/.test(string) && file !== EMAIL) {
         violations.push(`${file}: names the email reader's program; only ${EMAIL} runs it`)
+      }
+      if (string === 'docker' && file !== HOST_DOCKER && file !== SANDBOX_IMAGE) {
+        violations.push(`${file}: names the program docker; only ${HOST_DOCKER} (and ${SANDBOX_IMAGE}) runs it`)
       }
     }
 

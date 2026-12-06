@@ -5,8 +5,8 @@
 //   scooter backfill --agent-file <file> [--from <UTC date or seq>]
 //
 // It runs as the runner's user, and refuses to run as another where that user is there
-// (`wrongUser`, which `src/cli.mjs` asks before the runner's settings are read); in Docker, as
-// `docker compose run --rm runner backfill …`. It reads
+// (`wrongUser`, which `src/cli.mjs` asks before the runner's settings are read); on the host,
+// via `scooter backfill …`. It reads
 // `agents.yaml` and the datastore, checks its arguments against them, writes the job's file into
 // the agent's folder, `agents/<agent>/jobs/<id>.json`, and exits. The running runner takes the job
 // at its next look, with no restart (`backfill.mjs`). It changes nothing else, and takes no lock:
@@ -263,7 +263,7 @@ const RUNNER_USER = 'scooter-runner'
 export async function wrongUser({ proc = createProc({ log: createLog({ component: 'backfill' }) }), uid = process.getuid?.() } = {}) {
   const runnerUser = await proc.findUser(RUNNER_USER)
   if (runnerUser === null || runnerUser.uid === uid) return null
-  return `backfill writes the job into the runner's folder, so it runs as ${RUNNER_USER}, not as uid ${uid}: docker compose run --rm runner backfill …`
+  return `backfill writes the job into the runner's folder, so it runs as ${RUNNER_USER}, not as uid ${uid}: scooter backfill …`
 }
 
 // `scooter backfill`: queues the job, and says so on stdout. Exits with 0 once it is written, 2

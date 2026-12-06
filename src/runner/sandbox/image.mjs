@@ -249,7 +249,7 @@ function checkRecord(record) {
 // it knows `timeZone`, the zone pi runs in. Returns `{ dir, builtAt }`. Throws an `ImageError` that
 // says what to do.
 export function checkImage({ dir, pinned, timeZone, arch = machineArch() }) {
-  const build = 'docker compose run --rm build-image'
+  const build = 'scooter build-image'
   let manifest
   try {
     manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'))
@@ -402,7 +402,7 @@ export function buildMethod({ isRoot, find = findProgram }) {
   if (isRoot) return { native: true }
   for (const runtime of ['docker', 'podman']) if (find(runtime) !== null) return { native: false, runtime }
   throw new ImageError(
-    "build-image runs in a privileged container of its own: docker compose run --rm build-image (outside Docker, it needs root or Docker/Podman because Gondolin's builder runs install commands in a chroot)",
+    "build-image runs in a privileged container of its own via `scooter build-image` (outside Docker, it needs root or Docker/Podman because Gondolin's builder runs install commands in a chroot)",
   )
 }
 
@@ -484,7 +484,7 @@ function canWrite(dir, step) {
 
 const refusedWriting = error => ['EACCES', 'EPERM', 'EROFS'].includes(error?.code)
 const cantWrite = (dir, error) =>
-  new ImageError(`build-image can't write in ${dir} (${error.code}): run docker compose run --rm build-image, or run as a user who can write the data folder`)
+  new ImageError(`build-image can't write in ${dir} (${error.code}): run scooter build-image, or run as a user who can write the data folder`)
 
 // The names in `paths.imageStaging`: the image being built, and the old one once it is set aside.
 const STAGED_IMAGE = 'image'
@@ -517,7 +517,7 @@ export async function buildImage({ paths, proc, log, clock = systemClock, isRoot
     instance = await holdInstance(paths.runnerSocket, RUNNER_SOCKET_HOLDERS)
   } catch (error) {
     if (refusedWriting(error)) throw cantWrite(paths.runner, error)
-    throw new ImageError(`build-image can't run while the runner or another build-image does (${error.message}): stop the runner first`)
+    throw new ImageError(`build-image can't run while the runner or another build-image does (${error.message}): stop the runner first (scooter stop runner)`)
   }
   try {
     const staging = canWrite(paths.dataDir, () => openStaging(paths, isRoot))
@@ -600,7 +600,7 @@ export async function runBuildImage({ args = [], env = process.env, stdout = pro
     const built = await buildImage({ paths, proc, log })
     stdout.write(
       `Built the VM image in ${paths.runnerImage}: pi ${built.pi}, Alpine ${built.alpine}, ${built.arch}, ${Math.round(built.bytes / 1024 / 1024)} MB, in ${Math.round(built.ms / 1000)} seconds.\n` +
-        `The versions of its Alpine packages are in ${path.join(paths.runnerImage, PACKAGES_FILE)}. Restart the runner to use it.\n`,
+        `The versions of its Alpine packages are in ${path.join(paths.runnerImage, PACKAGES_FILE)}. Restart the runner to use it (scooter restart runner).\n`,
     )
     return 0
   } catch (error) {

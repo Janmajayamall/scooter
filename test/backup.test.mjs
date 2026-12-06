@@ -964,7 +964,7 @@ test('backups: restore refuses a target that isn\'t empty without --force, and t
   const running = await run(runRestore, ['--force'])
   await bridge.close()
   assert.equal(running.code, 2)
-  assert.match(running.err, /the bridge is running on .* answers\): stop the bridge and the runner first/)
+  assert.match(running.err, /the bridge is running on .* answers\): stop the bridge and the runner first \(scooter stop\)/)
   fs.mkdirSync(paths.runner, { recursive: true })
   const runner = await holdInstance(paths.runnerSocket, 'runner')
   assert.match((await run(runRestore, ['--force'])).err, /the runner is running on/)
@@ -1040,7 +1040,7 @@ test('backups: a secret that is part of what restic prints, such as the snapshot
   const word = path.basename(path.dirname(live.paths.dataDir))
   const refused = await live.run(runRestore, ['--force'], { backup: { ...BACKUP, password: word } })
   assert.equal(refused.code, 2)
-  assert.match(refused.err, /the bridge is running on .* answers\): stop the bridge and the runner first/)
+  assert.match(refused.err, /the bridge is running on .* answers\): stop the bridge and the runner first \(scooter stop\)/)
   assert.deepEqual(live.stub.commands(), ['snapshots'])
 })
 
@@ -1063,7 +1063,7 @@ test("backups: as root, restore refuses when Scooter's users are missing, and as
   })
   assert.deepEqual(missing, {
     code: 2,
-    err: "scooter restore: there is no user scooter-mail on this machine: run restore in Scooter's Docker image (`docker compose run --rm bridge restore`), which defines Scooter's users, so each file restored gets its owner\n",
+    err: "scooter restore: there is no user scooter-mail on this machine: run `scooter restore`, which runs in Scooter's Docker image where Scooter's users are defined, so each file restored gets its owner\n",
   })
   assert.deepEqual(stub.commands(), [])
   // As root once they are there; and not root, when there are no owners to give.

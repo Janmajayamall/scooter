@@ -38,8 +38,8 @@ test('accel: a device the runner may not open is no KVM', { skip: skipIfRoot }, 
   assert.deepEqual(pickAccelerator('auto', { device: locked }), { accel: 'emulation', qemu: 'tcg', fellBack: true, problem: 'EACCES' })
   assert.throws(() => pickAccelerator('kvm', { device: locked }), error => {
     assert.ok(error instanceof AccelError)
-    assert.match(error.message, /^AGENT_ACCEL=kvm, but KVM can't be used: .*can't be opened for reading and writing \(EACCES\)\. Pass the device to the runner with compose\.kvm\.yaml/)
-    assert.doesNotMatch(error.message, /scooter setup|Natively/)
+    assert.match(error.message, /^AGENT_ACCEL=kvm, but KVM can't be used: .*can't be opened for reading and writing \(EACCES\)\. Run `scooter init` .*scooter restart runner.*`scooter doctor`/)
+    assert.doesNotMatch(error.message, /scooter setup|Natively|docker compose/)
     assert.match(error.message, /Or set AGENT_ACCEL=auto to fall back to emulation\.$/)
     return true
   })
@@ -53,7 +53,7 @@ test('accel: a forced accelerator is taken as it is, and one that isn\'t there s
 
   assert.throws(
     () => pickAccelerator('kvm', { device: path.join(dir, 'kvm') }),
-    error => error instanceof SandboxSetupError && /doesn't exist: this machine has no KVM.*compose\.kvm\.yaml/.test(error.message),
+    error => error instanceof SandboxSetupError && /doesn't exist: this machine has no KVM.*scooter init.*scooter restart runner.*scooter doctor/.test(error.message),
   )
   // Apple's hypervisor is kept for macOS, and refused on Linux like any accelerator that isn't there.
   assert.throws(() => pickAccelerator('hvf', { device: OPENABLE }), /AGENT_ACCEL=hvf is Apple's hypervisor, which only macOS has/)

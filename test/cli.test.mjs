@@ -202,7 +202,7 @@ test("cli: backfill looks at who runs it before the runner's settings are read: 
   fs.mkdirSync(paths.datastore, { recursive: true })
   writeDatastore(paths, [line.text(1, '2026-11-09T10:00:00Z', 'coffee 120')])
   const uid = process.getuid()
-  const how = 'docker compose run --rm runner backfill …'
+  const how = 'scooter backfill …'
 
   // Another user than the runner's, root among them: refused, exit 2, with the command to run, and
   // runner.env, which it can't read, not read; given no argument too, which would print the usage.
@@ -239,7 +239,7 @@ test("cli: backfill looks at who runs it before the runner's settings are read: 
 test("cli: doctor looks at who runs it before the runner's settings are read: another user, who can't read runner.env, is refused and told how to run it, nothing read or made", async t => {
   const { runnerUser, envFile, file, env, files, unreadable } = runnerContext(t)
   const uid = process.getuid()
-  const how = 'docker compose run --rm runner doctor'
+  const how = 'scooter doctor'
 
   // Another user than the runner's, root among them: refused, exit 2, with the command to run, and
   // runner.env, which it can't read, not read.
@@ -356,15 +356,16 @@ test('cli: scooter runner keeps its own restart waits unconditionally', async t 
   }
 })
 
-test('cli: package.json points at it', () => {
+test('cli: package.json points at the host CLI and pins its dependencies', () => {
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   assert.equal(pkg.private, true)
   assert.equal(pkg.type, 'module')
   assert.equal(pkg.engines.node, '>=22.19')
-  assert.deepEqual(pkg.bin, { scooter: 'src/cli.mjs' })
-  // The four libraries, pinned to exact versions, and nothing else.
+  assert.deepEqual(pkg.bin, { scooter: 'src/host/cli.mjs' })
+  // Every third-party library pinned to an exact version, and nothing else.
   assert.deepEqual(pkg.dependencies, {
     '@earendil-works/gondolin': '0.14.0',
+    commander: '15.1.0',
     imapflow: '2.11.0',
     'postal-mime': '4.2.1',
     yaml: '2.9.1',
