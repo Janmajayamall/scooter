@@ -258,7 +258,7 @@ function bridgeSettings(root, extra = {}) {
   }
 }
 
-// As root, the bridge looks up `scooter-wacli` and `scooter-runner`, which only `setup` makes. These
+// As root, the bridge looks up `scooter-wacli` and `scooter-runner`, which the Docker image defines. These
 // tests run wacli as whoever runs them, as root too; the root test at the end gives users of its own.
 const asTester = proc => (isRoot ? { ...proc, lookupUser: async () => null } : proc)
 

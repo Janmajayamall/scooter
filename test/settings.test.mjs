@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { overrideLimits } from '../src/common/limits.mjs'
-import { SettingsError, loadSettings, parseEnvFile, variablesOf } from '../src/common/settings.mjs'
+import { SettingsError, loadFolders, loadSettings, parseEnvFile, variablesOf } from '../src/common/settings.mjs'
 import { isRoot } from './support/root.mjs'
 import { makeTestDir } from './support/tmp.mjs'
 
@@ -76,30 +76,30 @@ test('settings: the env file format', () => {
   })
 })
 
-test('settings: a line that systemd, Compose and Scooter would read differently is refused', () => {
+test('settings: a line outside the strict Compose-compatible format is refused', () => {
   const refused = {
-    // Compose expands `$`; systemd doesn't.
+    // Compose expands `$`.
     'A=pa$$word': 'A',
     'A=${HOME}/data': 'A',
-    // systemd takes a backslash as an escape.
+    // Unquoted backslashes are refused so nothing is read as an escape.
     'A=back\\slash': 'A',
     // Compose takes " #" as the start of a comment.
     'A=value # comment': 'A',
     'A=value#1': 'A',
-    // Double quotes mean escapes to one and expansion to the other.
+    // Double quotes and bare single quotes are refused; only single-quoted values are allowed.
     'A="value"': 'A',
     'A=it\'s': 'A',
     "A='it's'": 'A',
     "A='unfinished": 'A',
     "A='two' words": 'A',
-    // A quote after a space: how systemd and Compose read one was never checked.
+    // A quoted value must start right after the "=".
     "A= 'two words'": 'A',
-    // Compose reads a bare name as "take it from my environment"; systemd ignores the line.
+    // Compose reads a bare name as "take it from my environment".
     A: null,
     'export A=1': null,
     'A = 1': null,
     ' A=1': null,
-    '; a comment, to systemd only': null,
+    '; not a comment in Compose': null,
     '1A=1': null,
     'A-B=1': null,
   }
@@ -241,14 +241,14 @@ test('settings: everything the bridge can be given', () => {
       RESTIC_KEEP_MONTHLY: '24',
       FORCE_CHECK: '1',
       RESTORE_TARGET: '/tmp/restored/',
-      DATA_DIR: '/var/lib/scooter/',
-      CONFIG_DIR: '/etc/scooter/config',
+      DATA_DIR: '/srv/scooter/data/',
+      CONFIG_DIR: '/srv/scooter/config',
     },
   })
   assert.deepEqual(settings, {
     side: 'bridge',
-    dataDir: '/var/lib/scooter',
-    configDir: '/etc/scooter/config',
+    dataDir: '/srv/scooter/data',
+    configDir: '/srv/scooter/config',
     timeZone: 'America/New_York',
     ownerNumber: '14155550100',
     ownerJids: ['123456789012345@lid', '98765@lid'],
@@ -391,14 +391,14 @@ test('settings: everything the runner can be given', () => {
       SESSION_ROLLOVER_HOUR: '0',
       AGENT_INTERNET: 'on',
       AGENT_ACCEL: 'kvm',
-      DATA_DIR: '/var/lib/scooter',
-      CONFIG_DIR: '/etc/scooter/config',
+      DATA_DIR: '/srv/scooter/data',
+      CONFIG_DIR: '/srv/scooter/config',
     },
   })
   assert.deepEqual(settings, {
     side: 'runner',
-    dataDir: '/var/lib/scooter',
-    configDir: '/etc/scooter/config',
+    dataDir: '/srv/scooter/data',
+    configDir: '/srv/scooter/config',
     timeZone: 'Europe/London',
     openrouterApiKey: 'sk-or-v1-test',
     zdr: false,
@@ -487,6 +487,19 @@ for (const side of ['bridge', 'runner']) {
     assert.deepEqual(Object.keys(found), [required])
   })
 }
+
+test('settings: without SCOOTER_ENV_DIR, settings and folders come from the environment alone', t => {
+  const read = t.mock.method(fs, 'readFileSync')
+  const bridge = loadSettings('bridge', { env: { OWNER_NUMBER: '+91 98123 45678' } })
+  assert.equal(bridge.dataDir, '/data')
+  assert.equal(bridge.configDir, '/config')
+  const runner = loadSettings('runner', { env: { OPENROUTER_API_KEY: 'sk-or-v1-test' } })
+  assert.equal(runner.dataDir, '/data')
+  assert.equal(runner.configDir, '/config')
+  assert.deepEqual(loadFolders('runner', { env: {} }), { dataDir: '/data', configDir: '/config' })
+  assert.deepEqual(loadFolders('runner', { env: { DATA_DIR: '/srv/d', CONFIG_DIR: '/srv/c' } }), { dataDir: '/srv/d', configDir: '/srv/c' })
+  assert.equal(read.mock.callCount(), 0)
+})
 
 test('settings: the examples\' defaults are the loader\'s defaults', () => {
   const shown = side =>

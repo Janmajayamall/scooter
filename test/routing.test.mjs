@@ -225,7 +225,7 @@ test('routing: a DEFAULT_CHANNEL that can\'t send stops the bridge at startup, b
   await bridge.stop()
 })
 
-test('routing: `scooter bridge` exits with 2 and says why when DEFAULT_CHANNEL can\'t send', { skip: isRoot ? 'as root, scooter bridge needs the users setup makes' : false }, async t => {
+test('routing: `scooter bridge` exits with 2 and says why when DEFAULT_CHANNEL can\'t send', { skip: isRoot ? "as root, scooter bridge needs Scooter's users" : false }, async t => {
   const root = makeTestDir(t)
   createWacliStub(t, root).fixtures({ paired: false })
   atEnd(t, overrideLimits({ WEBHOOK_PORT: 0 }))

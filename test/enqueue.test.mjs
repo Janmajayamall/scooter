@@ -292,13 +292,12 @@ test('backfill command: its exit codes: 2 for a call or a configuration it can\'
 
 test("backfill command: it runs as the runner's user where that user is there, and says how to run it to any other", async () => {
   const proc = users => ({ findUser: async name => users[name] ?? null })
-  const runner = { 'scooter-runner': { uid: 997, gid: 997 } }
-  // As root, or any user but the runner's: the reason, and the command to run, natively or in Docker.
+  const runner = { 'scooter-runner': { uid: 10002, gid: 10002 } }
+  // As root, or any user but the runner's: the reason, and the Docker command to run.
   for (const uid of [0, 1000]) {
-    assert.equal(await wrongUser({ proc: proc(runner), uid, docker: false }), `backfill writes the job into the runner's folder, so it runs as scooter-runner, not as uid ${uid}: sudo -u scooter-runner scooter backfill …`)
+    assert.equal(await wrongUser({ proc: proc(runner), uid }), `backfill writes the job into the runner's folder, so it runs as scooter-runner, not as uid ${uid}: docker compose run --rm runner backfill …`)
   }
-  assert.match(await wrongUser({ proc: proc({ 'scooter-runner': { uid: 10002, gid: 10002 } }), uid: 0, docker: true }), /, not as uid 0: docker compose run --rm runner backfill …$/)
   // As the runner's user, and where that user isn't there, as in development: it runs.
-  assert.equal(await wrongUser({ proc: proc(runner), uid: 997, docker: false }), null)
-  assert.equal(await wrongUser({ proc: proc({}), uid: 0, docker: false }), null)
+  assert.equal(await wrongUser({ proc: proc(runner), uid: 10002 }), null)
+  assert.equal(await wrongUser({ proc: proc({}), uid: 0 }), null)
 })

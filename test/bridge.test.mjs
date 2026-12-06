@@ -55,7 +55,7 @@ const EMAIL = { host: 'imap.example.com', port: 993, user: 'scooter.inbox@exampl
 
 async function start(t, root, { clock = createFakeClock('2026-11-09T15:45:00Z') } = {}) {
   const { log, entries, events } = createTestLog({ clock })
-  // As root, without the users `setup` makes, wacli runs as root (whatsapp.test.mjs has the root test).
+  // As root, without Scooter's users, wacli runs as root (whatsapp.test.mjs has the root test).
   const proc = createProc({ log, clock })
   const bridge = await startBridge({ settings: bridgeSettings(root), clock, log, proc: isRoot ? { ...proc, lookupUser: async () => null } : proc })
   atEnd(t, () => bridge.stop())
@@ -495,8 +495,8 @@ function portIsFree(port) {
   })
 }
 
-// As root, the bridge needs the users that `setup` makes.
-const asProcess = { skip: isRoot ? 'as root, scooter bridge needs the users setup makes' : false }
+// As root, the bridge needs Scooter's users (which the Docker image defines).
+const asProcess = { skip: isRoot ? "as root, scooter bridge needs Scooter's users" : false }
 
 test('bridge: `scooter bridge` runs as a process until SIGTERM, backs up on SIGUSR1, and leaves no wacli behind', asProcess, async t => {
   if (!(await portIsFree(limits.WEBHOOK_PORT))) return t.skip(`port ${limits.WEBHOOK_PORT} is in use`)

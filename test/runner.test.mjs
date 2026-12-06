@@ -147,7 +147,7 @@ test('failures: a clean-up that can\'t finish records the run first, then stops 
   assert.equal(state().cursor, 1042)
   assert.equal(outbox({ take: true }).length, 1)
 
-  // Its service manager starts it again; git works, the start cleans up, and the next try is
+  // Docker starts it again; git works, the start cleans up, and the next try is
   // attempt 2, not the same batch run again for nothing.
   runner.close()
   git.set(null)

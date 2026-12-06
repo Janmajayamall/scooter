@@ -1,29 +1,24 @@
 // The runner's own waits between its starts.
 //
-// The runner stops on an error and leans on its service manager to start it again. A fault
+// The runner stops on an error and leans on Docker's restart policy to start it again. A fault
 // that stays after pi has run, such as a disk too full to record the run, or a bug the batch's
-// answer runs into, then runs pi again at every start, and spends on OpenRouter each time. The
-// native unit waits 1 minute, then about 5½, then 30, and every 30 after. Docker's restart
-// policy starts a container that ran longer than 10 seconds again at once, which a runner that ran
-// pi always has: 12 seconds from one start to the next, measured (the review of milestone 13). So
-// wherever its service manager doesn't wait, the runner keeps the same waits itself:
+// answer runs into, would then run pi again at every start, and spend on OpenRouter each time.
+// Docker's restart policy starts a container that ran longer than 10 seconds again at once, which
+// a runner that ran pi always has: 12 seconds from one start to the next, measured. So the runner
+// keeps waits of its own (`RUNNER_RESTART_WAITS`: 1 minute, then about 5½, then 30, and every 30
+// after):
 //
 // - A start that follows a stop on an error, the `stops`th in a row, waits `RUNNER_RESTART_WAITS`
-//   for that many from the stop, before anything can run pi. Its service manager has already
-//   waited some of it, or all.
+//   for that many from the stop, before anything can run pi.
 // - Before it goes on, it records itself as a stop on an error, the next in a row: if it can't, it
 //   runs nothing. So a start that ends in a crash, a kill or a lost power counts, though it could
 //   write nothing then.
 // - A run recorded since the start makes it the first in a row again: what stops it from then on
 //   isn't a fault that stops every run. A stop it was asked for, by SIGTERM or SIGINT, makes it
-//   none: the owner's restart, `docker compose stop` or `up`, Docker's own restart, and the
-//   machine's shutdown all end the waiting, as a start by hand or the machine's start does for
-//   systemd.
+//   none: `docker compose restart runner`, `docker compose stop`, `up`, and the machine's shutdown
+//   all end the waiting.
 // - The first wait in a row tells the owner, once, why and until when; `scooter status` says so
 //   while it lasts, from `status.json`. The reason is the error's code or name, never its message.
-//
-// The native unit says, with `SCOOTER_RESTART_WAITS=systemd`, that systemd keeps these waits, and
-// the runner then keeps none of its own: a start by hand must bring it back at once.
 //
 // `runner/restarts.json`, the runner's own, written atomically, mode 0600:
 //
@@ -40,12 +35,6 @@ import { limits } from '../common/limits.mjs'
 import { errorFields } from '../common/log.mjs'
 import { writeOutboxEntry } from '../common/outbox.mjs'
 import { isoSeconds, parseIsoSeconds, shortLocalTime } from '../common/time.mjs'
-
-// What `SCOOTER_RESTART_WAITS` says when the service manager keeps the waits.
-export const SERVICE_MANAGER_WAITS = 'systemd'
-
-// Whether the runner keeps waits of its own, by its environment.
-export const keepsRestartWaits = (env = process.env) => env.SCOOTER_RESTART_WAITS !== SERVICE_MANAGER_WAITS
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 const orNull = (value, check) => value === null || check(value)

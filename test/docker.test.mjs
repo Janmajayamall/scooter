@@ -11,7 +11,7 @@ import test from 'node:test'
 import { parse } from 'yaml'
 import { makePaths } from '../src/common/paths.mjs'
 import { createProc, findProgram } from '../src/common/proc.mjs'
-import { USERS, dataFolders } from '../src/ops/setup.mjs'
+import { USERS, dataFolders } from '../src/ops/layout.mjs'
 import { createTestLog } from './support/log.mjs'
 import { makeTestDir } from './support/tmp.mjs'
 
@@ -25,13 +25,13 @@ const DOCKERFILE = read('Dockerfile').replace(/\\\n\s*/g, ' ')
 // The uids of Scooter's users in the image.
 const UIDS = { wacli: 10001, runner: 10002, mail: 10003 }
 
-test("docker: the image defines Scooter's users at their uids, as setup names them", () => {
+test("docker: the image defines Scooter's users at their uids, as layout.mjs names them", () => {
   const listed = /for user in ([^;]+); do/.exec(DOCKERFILE)[1].trim().split(/\s+/)
   assert.deepEqual(listed, Object.entries(UIDS).map(([part, uid]) => `${USERS[part]}:${uid}`))
   assert.match(DOCKERFILE, /useradd --system --uid "\$id" --gid "\$id" --no-create-home --home-dir \/nonexistent --shell \/usr\/sbin\/nologin/)
 })
 
-test("docker: the image's data folder has the folders, owners and modes setup gives a native one", () => {
+test("docker: the image's data folder has the folders, owners and modes layout.mjs defines", () => {
   const ids = Object.fromEntries(Object.entries(UIDS).map(([part, uid]) => [part, { uid, gid: uid }]))
   const byName = { root: 0, ...Object.fromEntries(Object.entries(USERS).map(([part, name]) => [name, UIDS[part]])) }
   const made = new Map()

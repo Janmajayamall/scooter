@@ -247,7 +247,7 @@ export class RestoreRefused extends Error {
   }
 }
 
-// Scooter's users, which `setup` makes, and whose names a backup's files have as owners.
+// Scooter's users, defined in the Docker image, whose names a backup's files have as owners.
 const USERS = ['scooter-wacli', 'scooter-runner', 'scooter-mail']
 
 // `restore`: the snapshot `snapshot`, or the latest of Scooter's, into `RESTORE_TARGET`. Each folder
@@ -265,13 +265,13 @@ const USERS = ['scooter-wacli', 'scooter-runner', 'scooter-mail']
 // hidden.
 export async function restoreSnapshot({ backup, paths, proc, snapshot = 'latest', force = false }) {
   // restic gives a file whose owner's name isn't a user here to root, and says nothing: the runner
-  // couldn't then read the agent's folder, nor wacli its own. That is a restore before `setup` on
-  // a new machine, so it comes after. Not root, files stay the restoring user's anyway.
+  // couldn't then read the agent's folder, nor wacli its own. Running restore in the Docker image
+  // ensures all three users exist. Not root, files stay the restoring user's anyway.
   for (const name of USERS) {
     try {
       await proc.lookupUser(name)
     } catch (error) {
-      throw new RestoreRefused(`${error.message}: run \`scooter setup\` first, which makes Scooter's users, so each file restored gets its owner`)
+      throw new RestoreRefused(`${error.message}: run restore in Scooter's Docker image (\`docker compose run --rm bridge restore\`), which defines Scooter's users, so each file restored gets its owner`)
     }
   }
   const restic = createRestic({ backup, paths, proc })
@@ -305,8 +305,8 @@ export async function restoreSnapshot({ backup, paths, proc, snapshot = 'latest'
     }
   }
   // restic replaces a link at a folder it restores, or inside one, but follows one at a folder
-  // between, `runner/` or `exchange/`, and writes, and with `--force` deletes, where it leads. A
-  // native data folder is root's, so no other user can put one there, but `restore` doesn't
+  // between, `runner/` or `exchange/`, and writes, and with `--force` deletes, where it leads. The
+  // data folder is root's, so no other user can put one there, but `restore` doesn't
   // rest on that.
   for (const between of new Set(held.folders.filter(folder => folder.includes('/')).map(folder => path.posix.dirname(folder)))) {
     const at = path.join(root, between)

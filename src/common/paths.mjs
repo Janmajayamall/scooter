@@ -1,7 +1,7 @@
 // Every path under the data folder and the config folder, in one place.
 //
-// `DATA_DIR` is `/data` in Docker and `/var/lib/scooter` natively; `CONFIG_DIR` is `/config` or
-// `/etc/scooter/config`. Code takes the paths from here and doesn't build them by hand. What a
+// `DATA_DIR` is `/data` and `CONFIG_DIR` is `/config` by default (as in Docker); tests and local
+// development can set their own. Code takes the paths from here and doesn't build them by hand. What a
 // module does build itself is the name of a file inside one of these folders, such as an
 // attachment in a day folder.
 
@@ -63,8 +63,7 @@ export function makePaths({ dataDir, configDir }) {
     // from starting on the same data. `date` is a UTC date, `2026-11-09`.
     runner: data('runner'),
     runnerStatus: data('runner', 'status.json'),
-    // How the runner's latest starts ended, for the waits it keeps between them where its service
-    // manager doesn't.
+    // How the runner's latest starts ended, for the waits it keeps between them.
     runnerRestarts: data('runner', 'restarts.json'),
     runnerSocket: data('runner', 'runner.sock'),
     runnerImage: data('runner', 'image'),
@@ -74,7 +73,7 @@ export function makePaths({ dataDir, configDir }) {
     networkLog: date => data('runner', 'log', `${date}.jsonl`),
     // Where `build-image` builds the VM image, and sets the old one aside, before and after it
     // renames the new one into `runner/image/`: beside `runner/`, so on the same file
-    // system, and natively in a folder only root can write, not in the runner's own.
+    // system, and in a folder only root can write, not in the runner's own.
     imageStaging: data('.image-build'),
 
     // The bridge's own folder: its state; its status, which `scooter status` reads, in a folder of

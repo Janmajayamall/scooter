@@ -689,7 +689,7 @@ function systemPromptOf(request) {
 test("sandbox: the agent's instructions of config/ through the real sandbox: pi is given the prompt, the runner's skill and the six skills, reads two, finds show, send, mark and the zone rules that ship with the runner, reads the line its prompt gives the number of with show, files it, says so with send and marks it with mark", options, async t => {
   const prepared = prepare(t)
   const { paths, settings, log } = prepared
-  // The repository's own config folder, as `setup` copies it and Docker mounts it.
+  // The repository's own config folder, as Docker mounts it.
   fs.rmSync(paths.configDir, { recursive: true })
   fs.cpSync(new URL('../config', import.meta.url), paths.configDir, { recursive: true })
   fs.rmSync(paths.agents, { recursive: true })

@@ -13,8 +13,8 @@
 // 7. It brings the state up to date: scheduled tasks already past, and a pause tried again at once.
 // 8. It reads the datastore, and removes the sessions of jobs of `scooter backfill` whose files are
 //    gone (`backfill.mjs`).
-// 9. Where its service manager doesn't wait between its starts, as Docker's doesn't, and this start
-//    follows a stop on an error, it waits as the native unit would have, then records itself as the
+// 9. When restart waits are on (as in the CLI) and this start follows a stop on an error, it
+//    waits according to `RUNNER_RESTART_WAITS`, then records itself as the
 //    next stop in a row until a run is recorded (`restarts.mjs`). Nothing before this runs pi.
 //
 // Then it loops, once every `POLL_INTERVAL`: it reads the lines that are new, looks at the jobs of
@@ -47,8 +47,8 @@ import { loadState, saveState, startupState } from './state.mjs'
 import { emulationNotice, runnerStatus, writeRunnerStatus } from './status.mjs'
 import { nextAction } from './triggers.mjs'
 
-// Makes the data folder's folders that the runner uses, if they are missing: `setup` makes them in
-// an install, so this is for development. Then holds `runner/runner.sock`, and returns what
+// Makes the data folder's folders that the runner uses, if they are missing: the Docker image makes
+// them, so this is for development. Then holds `runner/runner.sock`, and returns what
 // `holdInstance` returns: nothing else of the runner's may run on the data folder meanwhile, a
 // second runner or `build-image`. It throws if something else holds it.
 export async function holdRunnerFolder(paths) {

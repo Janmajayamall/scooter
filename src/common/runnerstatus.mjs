@@ -20,10 +20,9 @@
 // - `imageBuiltAt`: when the VM image was built, or null when that isn't known.
 // - `agents`: each agent's model, `timeout_minutes`, and the `channels` its triggers for new
 //   messages name, whose lines are its work.
-// - `restart`: when the runner started after stopping on an error, and waits before it goes on,
-//   where its service manager doesn't wait: how many stops in a row, until when, and the
-//   error's code or name, or null when it couldn't record one. Null otherwise; a status an older
-//   runner wrote has none.
+// - `restart`: when the runner started after stopping on an error, and waits before it goes on:
+//   how many stops in a row, until when, and the error's code or name, or null when it couldn't
+//   record one. Null otherwise; a status an older runner wrote has none.
 //
 // The runner writes it atomically at startup, and again without `restart` when it is stopped
 // during that wait. `scooter status` reads it, which is why its format is here.

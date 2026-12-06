@@ -13,7 +13,7 @@ import { ConfigError, loadConfig } from '../src/runner/config.mjs'
 import { IMAGE_RECORD, checkImage, machineArch, pinnedPiVersion, qemuProgram, readBuildFile } from '../src/runner/sandbox/image.mjs'
 import { kvmProblem } from '../src/runner/sandbox/accel.mjs'
 import { ZDR_ENDPOINTS_URL, accelCheck, bootCheckResult, envFileCheck, kvmFix, openRouterChecks, reportText, runChecks, wrongUser } from '../src/ops/doctor.mjs'
-import { USERS, dataFolders } from '../src/ops/setup.mjs'
+import { USERS, dataFolders } from '../src/ops/layout.mjs'
 import { makePaths } from '../src/common/paths.mjs'
 import { makeFakeImage } from './support/fake-image.mjs'
 import { exampleYaml, writeConfig } from './support/runner.mjs'
@@ -44,9 +44,10 @@ function fakeFetch({ answer = ZDR_LIST, status = 200, fail = null } = {}) {
   return { fetch, asked }
 }
 
-// A runner's install, as `setup` and `build-image` leave it, in the test's folder: the config, the
-// image, the data folder's folders with their owners and modes, and the runner's env file. The users are
-// all the test's own user, which owns every folder, since a test can't give a folder away.
+// A runner's layout, as the Docker image and `build-image` leave it, in the test's folder: the
+// config, the image, the data folder's folders with their owners and modes, and an optional env
+// folder. The users are all the test's own user, which owns every folder, since a test can't give
+// a folder away.
 function install(t, { accel = 'auto', zdr = true } = {}) {
   const root = makeTestDir(t)
   fs.chmodSync(root, 0o755)
@@ -86,7 +87,7 @@ function install(t, { accel = 'auto', zdr = true } = {}) {
     return { accel: 'kvm', ms: 1234 }
   }
   const runner = { loadConfig, ConfigError, icuTzRelease: () => icuTzRelease(), readBuildFile, pinnedPiVersion, checkImage, qemuProgram, kvmProblem: () => null, bootCheck }
-  const check = (changes = {}) => runChecks({ settings, runner, proc, envDir, root: me, docker: false, fetch: fakeFetch().fetch, ...changes })
+  const check = (changes = {}) => runChecks({ settings, runner, proc, envDir, root: me, fetch: fakeFetch().fetch, ...changes })
   return { root, settings, paths, envDir, bin, users, proc, runner, check, booted }
 }
 
@@ -117,19 +118,19 @@ test('doctor: with everything there, every check passes, and the report says so'
   assert.match(report, /The runner has what it needs\.\n$/)
 })
 
-test('doctor: no accelerator, with its fix natively and in Docker; a forced one fails, and auto falls back with a warning', async t => {
+test('doctor: no accelerator, with its Docker fix; a forced one fails, and auto falls back with a warning', async t => {
   const { check, runner } = install(t)
   const checks = await check({ runner: { ...runner, kvmProblem: () => 'EACCES' } })
   const [accel] = byName(checks, 'accelerator')
   assert.equal(accel.status, 'warn')
-  assert.match(accel.fix, /scooter-runner can't open \/dev\/kvm \(EACCES\): sudo scooter setup puts it in the kvm group/)
+  assert.match(accel.fix, /^scooter-runner can't open \/dev\/kvm in its container \(EACCES\): with rootful Docker, compose\.kvm\.yaml .*KVM_GID.*rootless Docker, the udev rule compose\.kvm-rootless\.yaml gives/)
   // A warning isn't a failure: the runner runs.
   assert.match(reportText(checks), /The runner has what it needs/)
 
   assert.equal(accelCheck('kvm', 'ENOENT').status, 'fail')
-  assert.match(accelCheck('kvm', 'ENOENT').fix, /this machine has no \/dev\/kvm: turn on virtualization/)
-  assert.match(accelCheck('auto', 'ENOENT', { docker: true }).fix, /compose\.kvm\.yaml \(rootful Docker\) or compose\.kvm-rootless\.yaml \(rootless Docker\) to COMPOSE_FILE/)
-  assert.match(kvmFix('EACCES', { docker: true }), /^scooter-runner can't open \/dev\/kvm in its container \(EACCES\): with rootful Docker, compose\.kvm\.yaml .*KVM_GID.*rootless Docker, the udev rule compose\.kvm-rootless\.yaml gives/)
+  assert.match(accelCheck('kvm', 'ENOENT').fix, /compose\.kvm\.yaml \(rootful Docker\) or compose\.kvm-rootless\.yaml \(rootless Docker\) to COMPOSE_FILE.*turn on virtualization/)
+  assert.match(accelCheck('auto', 'ENOENT').fix, /compose\.kvm\.yaml \(rootful Docker\) or compose\.kvm-rootless\.yaml \(rootless Docker\) to COMPOSE_FILE/)
+  assert.match(kvmFix('EACCES'), /^scooter-runner can't open \/dev\/kvm in its container \(EACCES\): with rootful Docker, compose\.kvm\.yaml .*KVM_GID.*rootless Docker, the udev rule compose\.kvm-rootless\.yaml gives/)
   assert.equal(accelCheck('emulation', null).status, 'ok')
   assert.equal(accelCheck('hvf', null).status, 'fail')
   assert.equal(accelCheck('auto', null).text, 'KVM')
@@ -143,11 +144,11 @@ test('doctor: no QEMU, and no image, or one for another pi, each with its fix', 
   const [qemu] = byName(checks, 'QEMU')
   assert.equal(qemu.status, 'fail')
   assert.equal(qemu.text, "qemu-img isn't on the PATH")
-  assert.match(qemu.fix, /^install QEMU, such as apt install qemu-system-/)
+  assert.match(qemu.fix, /docker compose build.*qemu-system-/)
   const [image] = byName(checks, 'VM image')
   assert.equal(image.status, 'fail')
   assert.match(image.text, /has no scooter-image\.json/)
-  assert.equal(image.fix, 'sudo scooter build-image')
+  assert.equal(image.fix, 'docker compose run --rm build-image, with the runner stopped')
   // Without QEMU or an image, no VM is booted.
   assert.deepEqual(byName(checks, 'VM boot'), [])
   assert.match(reportText(checks), /2 things to fix\.\n$/)
@@ -157,27 +158,25 @@ test('doctor: no QEMU, and no image, or one for another pi, each with its fix', 
   assert.match(byName(checks, 'VM image')[0].text, /^there is no VM image in /)
   makeFakeImage(paths.runnerImage, { ext4: false })
   fs.writeFileSync(path.join(paths.runnerImage, IMAGE_RECORD), JSON.stringify({ builtAt: '2026-11-18T08:14:00Z', pi: '1.4.0', arch: machineArch(), zones: ['Asia/Kolkata'] }))
-  checks = await check({ docker: true })
+  checks = await check()
   assert.match(byName(checks, 'VM image')[0].text, /has pi 1\.4\.0, and config\/image\/build\.json pins 1\.5\.2/)
   assert.equal(byName(checks, 'VM image')[0].fix, 'docker compose run --rm build-image, with the runner stopped')
 })
 
-test('doctor: the zone rules that ship with the runner, damaged or missing, are a failure, with its fix natively and in Docker', async t => {
+test('doctor: the zone rules that ship with the runner, damaged or missing, are a failure, with its fix', async t => {
   const { check, runner, root } = install(t)
   const copy = path.join(root, 'icu-tz')
   fs.cpSync(fileURLToPath(new URL('../src/runner/vm/icu-tz', import.meta.url)), copy, { recursive: true })
   const zoneinfo = path.join(copy, 'zoneinfo64.res')
   fs.appendFileSync(zoneinfo, 'x')
   const damaged = { ...runner, icuTzRelease: () => icuTzRelease(copy) }
-  for (const docker of [false, true]) {
-    const checks = await check({ runner: damaged, docker })
-    // A VM's boot, which doesn't use them, is still tried.
-    assert.equal(byName(checks, 'VM boot')[0].status, 'ok')
-    const [rules] = byName(checks, 'zone rules')
-    assert.equal(rules.status, 'fail')
-    assert.equal(rules.text, `${zoneinfo} isn't the file ${path.join(copy, 'release.txt')} lists; the runner doesn't start without them`)
-    assert.equal(rules.fix, docker ? 'put the code back as the repository has it, git checkout -- src/runner/vm/icu-tz, then docker compose build' : 'put the code back as the repository has it: sudo git -C /opt/scooter checkout -- src/runner/vm/icu-tz')
-  }
+  const checks = await check({ runner: damaged })
+  // A VM's boot, which doesn't use them, is still tried.
+  assert.equal(byName(checks, 'VM boot')[0].status, 'ok')
+  const [rules] = byName(checks, 'zone rules')
+  assert.equal(rules.status, 'fail')
+  assert.equal(rules.text, `${zoneinfo} isn't the file ${path.join(copy, 'release.txt')} lists; the runner doesn't start without them`)
+  assert.equal(rules.fix, 'put the code back as the repository has it, git checkout -- src/runner/vm/icu-tz, then docker compose build')
   fs.rmSync(path.join(copy, 'release.txt'))
   const [gone] = byName(await check({ runner: damaged }), 'zone rules')
   assert.match(gone.text, /^ENOENT: .*release\.txt'; the runner doesn't start without them$/)
@@ -229,20 +228,18 @@ test("doctor: a VM boots from the image with the runner's accelerator, in its ow
   const [boot] = byName(checks, 'VM boot')
   assert.equal(boot.status, 'fail')
   assert.equal(boot.text, "a VM didn't boot from the image: the VM couldn't start: timeout")
-  assert.match(boot.fix, /enable nested virtualization for it, or set AGENT_ACCEL=emulation in runner\.env/)
-  assert.match(bootCheckResult({ error: new Error('x'), docker: true }).fix, /runner\.env beside compose\.yaml.*docker compose run --rm build-image/)
+  assert.match(boot.fix, /enable nested virtualization for it, or set AGENT_ACCEL=emulation in runner\.env beside compose\.yaml.*docker compose run --rm build-image/)
   assert.equal(bootCheckResult({ booted: { accel: 'emulation', ms: 6100 } }).text, 'a VM booted in 6.1 seconds, with emulation')
 })
 
 test("doctor: it runs as the runner's user where that user is there, and says how", async () => {
   const proc = users => ({ findUser: async name => users[name] ?? null })
   assert.equal(await wrongUser({ proc: proc({}), uid: 0 }), null)
-  assert.equal(await wrongUser({ proc: proc({ [USERS.runner]: { uid: 997, gid: 997 } }), uid: 997 }), null)
+  assert.equal(await wrongUser({ proc: proc({ [USERS.runner]: { uid: 10002, gid: 10002 } }), uid: 10002 }), null)
   assert.equal(
-    await wrongUser({ proc: proc({ [USERS.runner]: { uid: 997, gid: 997 } }), uid: 0, docker: false }),
-    'doctor checks what the runner can reach, so it runs as scooter-runner, not as uid 0: sudo -u scooter-runner scooter doctor',
+    await wrongUser({ proc: proc({ [USERS.runner]: { uid: 10002, gid: 10002 } }), uid: 0 }),
+    'doctor checks what the runner can reach, so it runs as scooter-runner, not as uid 0: docker compose run --rm runner doctor',
   )
-  assert.match(await wrongUser({ proc: proc({ [USERS.runner]: { uid: 10002, gid: 10002 } }), uid: 0, docker: true }), /: docker compose run --rm runner doctor$/)
 })
 
 test('doctor: a folder with the wrong mode or owner, or no users, each with its fix', async t => {
@@ -258,9 +255,8 @@ test('doctor: a folder with the wrong mode or owner, or no users, each with its 
       ['fail', 'DATA/agents is U:G, mode 0755, where it must be U:G, mode 0700'],
     ],
   )
-  assert.ok(folders.every(entry => entry.fix === 'sudo scooter setup, which sets them'))
-  checks = await check({ docker: true })
-  assert.match(byName(checks, 'folders')[0].fix, /^docker compose run --rm --entrypoint sh bridge -c 'chown \d+:\d+ \S+\/datastore && chmod 0750 \S+\/datastore'$/)
+  assert.match(folders[0].fix, /^docker compose run --rm --entrypoint sh bridge -c 'chown \d+:\d+ \S+\/datastore && chmod 0750 \S+\/datastore'$/)
+  assert.match(folders[1].fix, /^docker compose run --rm --entrypoint sh bridge -c 'chown \d+:\d+ \S+\/agents && chmod 0700 \S+\/agents'$/)
 
   // A data folder another user could write would let them steer build-image, as root.
   fs.chmodSync(paths.agents, 0o700)
@@ -274,7 +270,13 @@ test('doctor: a folder with the wrong mode or owner, or no users, each with its 
   checks = await check({ proc })
   assert.deepEqual(
     byName(checks, 'folders').map(entry => [entry.status, entry.text, entry.fix]),
-    [['fail', "there is no user scooter-mail on this machine, so the owners of the folders can't be checked", 'sudo scooter setup, which makes them']],
+    [
+      [
+        'fail',
+        "there is no user scooter-mail on this machine, so the owners of the folders can't be checked",
+        "run doctor in Scooter's Docker image, which defines Scooter's users: docker compose run --rm runner doctor",
+      ],
+    ],
   )
 })
 
@@ -315,11 +317,18 @@ test('doctor: OpenRouter out of reach, a model with no endpoint that keeps no da
   assert.deepEqual(openRouterChecks({ status: 200, endpoints: [] }, { model: MODEL, zdrOn: false })[1], { name: 'ZDR', status: 'ok', text: 'off (OPENROUTER_ZDR=off), so not checked' })
 })
 
-test('doctor: the runner\'s env file must be its own, mode 0600, and the bridge\'s out of its reach', { skip: skipIfRoot }, async t => {
+test('doctor: env files come from the environment in Docker, and when SCOOTER_ENV_DIR is set they must keep their modes', { skip: skipIfRoot }, async t => {
+  // In Docker, SCOOTER_ENV_DIR is unset and no env files are mounted.
+  assert.deepEqual(envFileCheck(null), { name: 'env files', status: 'ok', text: 'settings come from the environment' })
+  assert.deepEqual(envFileCheck(), { name: 'env files', status: 'ok', text: 'settings come from the environment' })
+
   const { envDir } = install(t)
   assert.equal(envFileCheck(envDir).status, 'ok')
   fs.chmodSync(path.join(envDir, 'runner.env'), 0o644)
-  assert.match(envFileCheck(envDir).text, /runner\.env is \d+, mode 0644, where it must be the runner's, 0600/)
+  const loose = envFileCheck(envDir)
+  assert.equal(loose.status, 'fail')
+  assert.match(loose.text, /runner\.env is \d+, mode 0644, where it must be the runner's, 0600/)
+  assert.doesNotMatch(loose.fix, /scooter setup/)
   fs.chmodSync(path.join(envDir, 'runner.env'), 0o600)
   // A bridge.env the runner can read.
   fs.writeFileSync(path.join(envDir, 'bridge.env'), 'RESTIC_PASSWORD=x\n', { mode: 0o644 })
@@ -329,7 +338,7 @@ test('doctor: the runner\'s env file must be its own, mode 0600, and the bridge\
   // Out of its reach, as root's file of mode 0600 is.
   fs.chmodSync(path.join(envDir, 'bridge.env'), 0o000)
   assert.equal(envFileCheck(envDir).status, 'ok')
-  // In Docker there are no files: the settings come from the environment.
+  // An env dir with no files in it: settings come from the environment.
   assert.match(envFileCheck(path.join(envDir, 'none')).text, /^none in /)
 })
 

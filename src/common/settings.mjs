@@ -5,15 +5,15 @@
 // the file. `loadSettings` returns the checked values and never changes the environment, so a
 // program the service starts gets only what it is handed.
 //
-// The env file format is the part that Scooter's loader, systemd's `EnvironmentFile` and Compose's
-// `env_file` all read the same way:
+// The env file format is the strict subset that Scooter's loader and Docker Compose's `env_file`
+// both read the same way:
 //
 //   # a comment, on a line of its own
 //   KEY=value
 //   KEY='a value with $, \, # or a quote in it'
 //
-// No variable expansion, no double quotes, no `export`, no value over several lines. A line the
-// three would read differently is an error, not a guess. A value can't contain a single quote.
+// No variable expansion, no double quotes, no `export`, no value over several lines. A line outside
+// this format is an error, not a guess. A value can't contain a single quote.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,8 +21,9 @@ import { SOURCES } from './datastore/line.mjs'
 import { limits } from './limits.mjs'
 import { isTimeZone, parseLocalTime } from './time.mjs'
 
-// Where the env files are, unless `SCOOTER_ENV_DIR` says otherwise.
-export const DEFAULT_ENV_DIR = '/etc/scooter'
+// Optional folder to read `bridge.env` and `runner.env` from (for local development and tests).
+// When unset, as in Docker where Compose loads `env_file` into the container's environment,
+// settings come from the environment alone.
 export const ENV_DIR_VARIABLE = 'SCOOTER_ENV_DIR'
 
 // Every variable of each service. A variable in an env file that isn't in its service's
@@ -124,7 +125,7 @@ export function parseEnvFile(text) {
       value = quoted[1]
     } else {
       value = raw.trim()
-      // A quote after a space: how systemd and Compose read one was never checked.
+      // A quote after a space is refused so quoted values always start right after the "=".
       if (value.startsWith("'")) {
         fault(name, `${name}: a quoted value starts right after the "="`)
         continue
@@ -186,8 +187,8 @@ function list(names) {
 export function loadSettings(side, { env = process.env } = {}) {
   if (!Object.hasOwn(VARIABLES, side)) throw new Error(`no such side: ${side}`)
   const problems = []
-  const envDir = env[ENV_DIR_VARIABLE] || DEFAULT_ENV_DIR
-  const fromFile = readEnvFile(side, envDir, problems)
+  const envDir = env[ENV_DIR_VARIABLE]
+  const fromFile = envDir ? readEnvFile(side, envDir, problems) : new Map()
 
   // A variable's value: the environment's if it is set there, else the file's. Empty means unset.
   // The value is taken as it is, since a password may begin or end with a space.
@@ -341,7 +342,8 @@ export function loadSettings(side, { env = process.env } = {}) {
 export function loadFolders(side, { env = process.env } = {}) {
   if (!Object.hasOwn(VARIABLES, side)) throw new Error(`no such side: ${side}`)
   const problems = []
-  const fromFile = readEnvFile(side, env[ENV_DIR_VARIABLE] || DEFAULT_ENV_DIR, problems)
+  const envDir = env[ENV_DIR_VARIABLE]
+  const fromFile = envDir ? readEnvFile(side, envDir, problems) : new Map()
   const folder = (name, fallback) => {
     const raw = env[name] !== undefined ? env[name] : fromFile.get(name)
     const value = raw === undefined || raw.trim() === '' ? fallback : raw

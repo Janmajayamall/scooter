@@ -1,7 +1,7 @@
 // The CLI's table of commands, and that each command loads one side only.
 
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
@@ -9,23 +9,26 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { COMMANDS, main } from '../src/cli.mjs'
 import { makePaths } from '../src/common/paths.mjs'
-import { inDocker } from '../src/common/proc.mjs'
+import { readRunnerStatus } from '../src/common/runnerstatus.mjs'
+import { isoSeconds } from '../src/common/time.mjs'
+import { IMAGE_RECORD, machineArch, qemuProgram } from '../src/runner/sandbox/image.mjs'
+import { makeFakeImage } from './support/fake-image.mjs'
 import { isRoot } from './support/root.mjs'
 import { line, writeConfig, writeDatastore } from './support/runner.mjs'
 import { atEnd, makeTestDir } from './support/tmp.mjs'
 
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+const BUILD_JSON = new URL('../config/image/build.json', import.meta.url)
 
-// A native install of the runner's, in the test's folder, for a CLI command that runs as the
-// runner's user only:
+// A runner environment in the test's folder, for a CLI command that runs as the runner's user only:
 // - `runnerUser(uid)`: `scooter-runner` is a user at `uid`, or there is none with null, as `id`
 //   tells the CLI: a stand-in for `id`, first on Scooter's PATH while the test runs, that knows no
 //   other user.
-// - `envFile(readable)`: `runner.env`, with the runner's settings, which only the runner's user can
-//   read, as `setup` leaves it, 0600 and its own: unreadable, mode 0. Root reads a file of any mode,
-//   so as root a folder stands in its place, which no one can read as a file.
+// - `envFile(readable)`: `runner.env`, with the runner's settings, unreadable (mode 0) when
+//   `readable` is false. Root reads a file of any mode, so as root a folder stands in its place,
+//   which no one can read as a file.
 // - `env`: the environment to run the command with, and `files()`, every name in the test's folder.
-function nativeInstall(t) {
+function runnerContext(t) {
   const root = makeTestDir(t)
   const paths = makePaths({ dataDir: path.join(root, 'data'), configDir: path.join(root, 'config') })
   const bin = path.join(root, 'bin')
@@ -74,7 +77,6 @@ test('cli: the CLI\'s commands, each with its side', () => {
   assert.deepEqual(sides, {
     bridge: 'bridge',
     runner: 'runner',
-    setup: 'host',
     doctor: 'runner',
     'build-image': 'host',
     pair: 'bridge',
@@ -110,6 +112,10 @@ test('cli: no command, or one that does not exist, is a usage error', async () =
   const unknown = await run(['frobnicate'])
   assert.equal(unknown.code, 2)
   assert.match(unknown.err, /^scooter: no such command: frobnicate\n\nUsage:/)
+  // Removed setup command is unknown.
+  const removed = await run(['setup'])
+  assert.equal(removed.code, 2)
+  assert.match(removed.err, /^scooter: no such command: setup\n\nUsage:/)
   // A name every object has is not a command.
   assert.equal((await run(['constructor'])).code, 2)
 })
@@ -152,7 +158,7 @@ test('cli: a command gets its own side\'s settings and nothing of the other\'s',
   assert.equal(runner.settings.side, 'runner')
   assert.equal(runner.settings.openrouterApiKey, 'sk-or-v1-runner')
   assert.ok(!JSON.stringify(runner.settings).includes('919812345678'))
-  // The two commands root runs on the machine itself load neither side's settings.
+  // A host command loads neither side's settings.
   assert.equal(host.settings, null)
 
   // The other side's file is never read: with it broken, the command still runs.
@@ -183,12 +189,12 @@ test('cli: a settings fault stops the command before its code is loaded, and nam
 })
 
 test("cli: backfill looks at who runs it before the runner's settings are read: another user, who can't read runner.env, is refused and told how to run it, nothing read or made", async t => {
-  const { paths, runnerUser, envFile, file, env, files, unreadable } = nativeInstall(t)
+  const { paths, runnerUser, envFile, file, env, files, unreadable } = runnerContext(t)
   writeConfig(paths.configDir)
   fs.mkdirSync(paths.datastore, { recursive: true })
   writeDatastore(paths, [line.text(1, '2026-11-09T10:00:00Z', 'coffee 120')])
   const uid = process.getuid()
-  const how = inDocker() ? 'docker compose run --rm runner backfill …' : 'sudo -u scooter-runner scooter backfill …'
+  const how = 'docker compose run --rm runner backfill …'
 
   // Another user than the runner's, root among them: refused, exit 2, with the command to run, and
   // runner.env, which it can't read, not read; given no argument too, which would print the usage.
@@ -223,9 +229,9 @@ test("cli: backfill looks at who runs it before the runner's settings are read: 
 })
 
 test("cli: doctor looks at who runs it before the runner's settings are read: another user, who can't read runner.env, is refused and told how to run it, nothing read or made", async t => {
-  const { runnerUser, envFile, file, env, files, unreadable } = nativeInstall(t)
+  const { runnerUser, envFile, file, env, files, unreadable } = runnerContext(t)
   const uid = process.getuid()
-  const how = inDocker() ? 'docker compose run --rm runner doctor' : 'sudo -u scooter-runner scooter doctor'
+  const how = 'docker compose run --rm runner doctor'
 
   // Another user than the runner's, root among them: refused, exit 2, with the command to run, and
   // runner.env, which it can't read, not read.
@@ -289,6 +295,49 @@ test('cli: run as a program, directly and through a link', async t => {
     return true
   })
   await assert.rejects(exec(link, [], { env }), error => error.code === 2)
+})
+
+test('cli: scooter runner keeps its own restart waits unconditionally', async t => {
+  const root = makeTestDir(t)
+  const paths = makePaths({ dataDir: path.join(root, 'data'), configDir: path.join(root, 'config') })
+  writeConfig(paths.configDir)
+  fs.mkdirSync(path.dirname(paths.imageBuild), { recursive: true })
+  fs.copyFileSync(BUILD_JSON, paths.imageBuild)
+  makeFakeImage(paths.runnerImage, { ext4: false })
+  fs.writeFileSync(path.join(paths.runnerImage, IMAGE_RECORD), JSON.stringify({ builtAt: '2026-11-18T08:14:00Z', pi: '1.5.2', arch: machineArch(), zones: ['Asia/Kolkata', 'UTC'] }))
+  const now = isoSeconds(Date.now())
+  fs.writeFileSync(paths.runnerRestarts, `${JSON.stringify({ stops: 1, startedAt: now, stoppedAt: now, reason: 'ENOSPC' })}\n`, { mode: 0o600 })
+  const bin = path.join(root, 'bin')
+  fs.mkdirSync(bin)
+  for (const program of [qemuProgram(), 'qemu-img']) fs.writeFileSync(path.join(bin, program), '#!/bin/sh\n', { mode: 0o755 })
+
+  const child = spawn(process.execPath, [CLI, 'runner'], {
+    env: {
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      DATA_DIR: paths.dataDir,
+      CONFIG_DIR: paths.configDir,
+      OPENROUTER_API_KEY: 'sk-or-v1-test',
+      AGENT_ACCEL: 'emulation',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })))
+  atEnd(t, async () => {
+    if (child.exitCode === null) child.kill('SIGKILL')
+    await exited
+  })
+  let stderr = ''
+  const started = new Promise((resolve, reject) => {
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      stderr += chunk
+      if (stderr.includes('"event":"runner.started"')) resolve()
+    })
+    child.once('exit', code => reject(new Error(`runner exited early (${code}): ${stderr}`)))
+  })
+  await started
+  const status = readRunnerStatus(paths.runnerStatus)
+  assert.equal(status.restart?.stops, 1, 'scooter runner must keep its own restart waits')
+  assert.equal(status.restart?.reason, 'ENOSPC')
 })
 
 test('cli: package.json points at it', () => {

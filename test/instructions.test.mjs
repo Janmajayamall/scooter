@@ -3,7 +3,7 @@
 // the skill that ships with the runner, read against the line format (`line.mjs`), what `show`,
 // `send` and `mark` print, and what the runner makes of what they leave (`report.mjs`).
 //
-// The files are the repository's own, as `setup` copies them and Docker mounts them. What the
+// The files are the repository's own, as Docker mounts them. What the
 // agent's document gives word for word, the views' list, the CSV headers and the categories, is
 // taken from it, so the two can't drift apart. The default `agents.yaml` is held to the tests' own
 // example of the format, `exampleYaml`, which the other tests of the config use.

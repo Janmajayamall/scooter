@@ -163,8 +163,8 @@ export function orderedEntry(entry) {
 //
 // `outbox` is the runner's outbox, `paths.outbox`, unless given: the bridge gives its own,
 // `paths.bridgeOutbox`, so that it writes nothing in a folder the runner's user controls.
-// The folder is made, 0700, if it is missing, as in development. An installed Scooter makes the
-// runner's in `setup`, owned by the runner's user.
+// The folder is made, 0700, if it is missing, as in development. The Docker image makes the
+// runner's folder owned by the runner's user.
 export async function writeOutboxEntry({ paths, ids, entry: given, outbox = paths.outbox }) {
   const entry = given?.type === 'text' && typeof given.text === 'string' ? { ...given, text: cutText(given.text) } : given
   const problems = checkOutboxEntry(entry)

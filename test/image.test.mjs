@@ -127,13 +127,13 @@ test('image: the runner\'s check: the image whole, with its record, for the pinn
 
   const check = options => checkImage({ dir: image, pinned: '1.5.2', timeZone: 'Asia/Kolkata', arch: 'x86_64', ...options })
   assert.deepEqual(check(), { dir: image, builtAt: '2026-11-16T00:56:54Z' })
-  assert.throws(() => check({ pinned: '1.6.0' }), /^ImageError: the VM image has pi 1\.5\.2, and config\/image\/build\.json pins 1\.6\.0: build it again with scooter build-image/)
+  assert.throws(() => check({ pinned: '1.6.0' }), /^ImageError: the VM image has pi 1\.5\.2, and config\/image\/build\.json pins 1\.6\.0: build it again with docker compose run --rm build-image$/)
   assert.throws(() => check({ arch: 'aarch64' }), /was built for x86_64, and this machine is aarch64/)
   // A zone is written as the tz database writes it: the image's C library looks it up as a file.
   assert.throws(() => check({ timeZone: 'Asia/KOLKATA' }), /SCOOTER_TZ is Asia\/KOLKATA, which isn't a time zone the VM image knows/)
   assert.equal(check({ timeZone: 'America/New_York' }).builtAt, '2026-11-16T00:56:54Z')
 
-  assert.throws(() => checkImage({ dir: path.join(dir, 'none'), pinned: '1.5.2', timeZone: 'UTC' }), /there is no VM image in .*none: build it with scooter build-image/)
+  assert.throws(() => checkImage({ dir: path.join(dir, 'none'), pinned: '1.5.2', timeZone: 'UTC' }), /there is no VM image in .*none: build it with docker compose run --rm build-image$/)
   fs.writeFileSync(path.join(image, IMAGE_RECORD), '{"pi":"1.5.2"}')
   assert.throws(() => check(), /builtAt must be a UTC time; arch must be a string; zones must list time zones/)
   fs.rmSync(path.join(image, IMAGE_RECORD))
@@ -153,7 +153,7 @@ test('image: a missing image, or one built for another pi, stops the runner with
   const openSandbox = options => openGondolinSandbox({ ...options, kvmDevice: '/dev/null' })
 
   assert.equal(await runRunner({ settings, stderr, openSandbox, clock: prepared.clock }), 2)
-  assert.match(errors.join(''), /^scooter runner: there is no VM image in .*runner\/image: build it with scooter build-image/)
+  assert.match(errors.join(''), /^scooter runner: there is no VM image in .*runner\/image: build it with docker compose run --rm build-image/)
 
   makeFakeImage(paths.runnerImage, { pi: '1.4.0' })
   const { record } = await recordImage(paths.runnerImage, { proc: prepared.proc })
@@ -216,14 +216,15 @@ test('image: the packages Gondolin installed are resolved as its builder resolve
 // ---------------------------------------------------------------------------------------------
 // Building
 
-test('image: build-image builds natively as root, in Docker or Podman otherwise, and says which it needs when neither is there', () => {
+test('image: build-image runs Gondolin\'s chroot build as root, uses Docker or Podman otherwise, and points to the build-image container when neither is there', () => {
   const finder = present => name => (present.includes(name) ? `/usr/bin/${name}` : null)
   assert.deepEqual(buildMethod({ isRoot: true, find: finder([]) }), { native: true })
   assert.deepEqual(buildMethod({ isRoot: false, find: finder(['docker', 'podman']) }), { native: false, runtime: 'docker' })
   assert.deepEqual(buildMethod({ isRoot: false, find: finder(['podman']) }), { native: false, runtime: 'podman' })
-  assert.throws(() => buildMethod({ isRoot: false, find: finder([]), docker: false }), /^ImageError: build-image needs root, to build natively, or Docker or Podman, to build in a container/)
-  // In the runner's container, which has neither, it says which container builds.
-  assert.throws(() => buildMethod({ isRoot: false, find: finder([]), docker: true }), /^ImageError: in Docker, build-image runs in a container of its own, .*: docker compose run --rm build-image$/)
+  assert.throws(
+    () => buildMethod({ isRoot: false, find: finder([]) }),
+    /^ImageError: build-image runs in a privileged container of its own: docker compose run --rm build-image /,
+  )
 })
 
 // A data folder with the build file, a builder that writes a fake image where Gondolin would,
@@ -312,11 +313,14 @@ test('image: build-image refuses while a runner runs, and a build of another pi 
 test("image: a user who can't write the data folder, or the runner's, is told who builds the image, with exit code 2", { skip: isRoot ? 'root writes anyway' : false }, async t => {
   const { paths, build, fetch, log, proc } = prepareBuild(t)
   fs.mkdirSync(paths.runner, { recursive: true })
-  // As `scooter-runner` on a native install, whose data folder is root's.
+  // As an unprivileged user whose data folder is root's.
   fs.chmodSync(paths.dataDir, 0o555)
   atEnd(t, () => fs.chmodSync(paths.dataDir, 0o755))
   const refused = error => error instanceof ImageError && error.setup
-  await assert.rejects(buildImage({ paths, proc, log, isRoot: false, build, fetch }), error => refused(error) && error.message === `build-image can't write in ${paths.dataDir} (EACCES): on a native install it runs as root, as sudo scooter build-image; otherwise, as a user who can write the data folder`)
+  await assert.rejects(
+    buildImage({ paths, proc, log, isRoot: false, build, fetch }),
+    error => refused(error) && error.message === `build-image can't write in ${paths.dataDir} (EACCES): run docker compose run --rm build-image, or run as a user who can write the data folder`,
+  )
   // A runner's folder it can't write, where it holds its socket.
   fs.chmodSync(paths.dataDir, 0o755)
   fs.chmodSync(paths.runner, 0o555)
@@ -330,8 +334,8 @@ const standInBuild = async (config, options) => {
   makeFakeImage(options.outputDir, { ext4: false, arch: config.arch })
 }
 
-// For a test that builds as this process is: natively as root, which gives the image to nobody
-// here, or else in a container, which needs Docker or Podman to be there.
+// For a test that builds as this process is: directly as root (in a container), which gives the
+// image to nobody here, or else in a container, which needs Docker or Podman to be there.
 const asWeAre = { skip: isRoot || findProgram('docker') || findProgram('podman') ? false : 'needs root, or Docker or Podman' }
 const buildAsWeAre = ({ paths, fetch, log }, options = {}) => {
   const proc = { ...createProc({ log }), lookupUser: async () => null }
@@ -343,21 +347,27 @@ test('image: as root, build-image builds where only root can write, and a link t
   // `scooter-runner`, by its uid: giving a file to it needs no such user.
   const runnerUser = { uid: 4242, gid: 4242 }
   const proc = { ...createProc({ log }), lookupUser: async name => (name === 'scooter-runner' ? runnerUser : null) }
-  // The data folder is root's, and runner/ the runner's user's, with its old image, as setup and
-  // an earlier build leave them.
+  // The data folder is root's, and runner/ the runner's user's, with its old image, as the Docker
+  // image and an earlier build leave them.
   fs.mkdirSync(paths.runnerImage, { recursive: true, mode: 0o755 })
   fs.chmodSync(paths.dataDir, 0o755)
   fs.writeFileSync(path.join(paths.runnerImage, 'manifest.json'), '{}')
   for (const owned of [paths.runner, paths.runnerImage, path.join(paths.runnerImage, 'manifest.json')]) fs.chownSync(owned, runnerUser.uid, runnerUser.gid)
   fs.chmodSync(paths.runner, 0o700)
-  // A folder of root's, with a secret in it, as /etc/scooter is.
-  const victim = path.join(dir, 'etc-scooter')
+  // A folder of root's, with a secret in it.
+  const victim = path.join(dir, 'secrets')
   fs.mkdirSync(victim, { mode: 0o755 })
   fs.chmodSync(victim, 0o755)
   fs.writeFileSync(path.join(victim, 'bridge.env'), 'RESTIC_PASSWORD=x\n', { mode: 0o600 })
 
   // A data folder another user can write is refused: a link could take the place of the folder
-  // build-image builds in.
+  // build-image builds in. And a missing runner folder is refused as root without naming setup.
+  const missingRunnerPaths = makePaths({ dataDir: path.join(dir, 'empty-data'), configDir: paths.configDir })
+  fs.mkdirSync(missingRunnerPaths.dataDir, { mode: 0o755 })
+  await assert.rejects(
+    buildImage({ paths: missingRunnerPaths, proc, log, isRoot: true, build: standInBuild, fetch, readImage: readFakeImage }),
+    error => error instanceof ImageError && /doesn't exist: use the named data volume from the image/.test(error.message) && !/scooter setup/.test(error.message),
+  )
   fs.chmodSync(paths.dataDir, 0o777)
   await assert.rejects(buildImage({ paths, proc, log, isRoot: true, build: standInBuild, fetch, readImage: readFakeImage }), /must be a folder of root's that only root can write/)
   fs.chmodSync(paths.dataDir, 0o755)
