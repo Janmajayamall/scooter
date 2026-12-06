@@ -271,7 +271,7 @@ export async function restoreSnapshot({ backup, paths, proc, snapshot = 'latest'
     try {
       await proc.lookupUser(name)
     } catch (error) {
-      throw new RestoreRefused(`${error.message}: run restore in Scooter's Docker image (\`docker compose run --rm bridge restore\`), which defines Scooter's users, so each file restored gets its owner`)
+      throw new RestoreRefused(`${error.message}: run \`scooter restore\`, which runs in Scooter's Docker image where Scooter's users are defined, so each file restored gets its owner`)
     }
   }
   const restic = createRestic({ backup, paths, proc })
@@ -295,7 +295,7 @@ export async function restoreSnapshot({ backup, paths, proc, snapshot = 'latest'
   const targets = held.folders.map(folder => path.join(root, folder))
   if (isWithin(root, paths.dataDir) || isWithin(paths.dataDir, root)) {
     for (const [service, socket] of [['bridge', paths.bridgeSocket], ['runner', paths.runnerSocket]]) {
-      if (await instanceAnswers(socket)) throw new RestoreRefused(`the ${service} is running on ${paths.dataDir} (${socket} answers): stop the bridge and the runner first`)
+      if (await instanceAnswers(socket)) throw new RestoreRefused(`the ${service} is running on ${paths.dataDir} (${socket} answers): stop the bridge and the runner first (scooter stop)`)
     }
   }
   if (!force) {

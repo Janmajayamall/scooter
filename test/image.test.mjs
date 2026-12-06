@@ -127,13 +127,13 @@ test('image: the runner\'s check: the image whole, with its record, for the pinn
 
   const check = options => checkImage({ dir: image, pinned: '1.5.2', timeZone: 'Asia/Kolkata', arch: 'x86_64', ...options })
   assert.deepEqual(check(), { dir: image, builtAt: '2026-11-16T00:56:54Z' })
-  assert.throws(() => check({ pinned: '1.6.0' }), /^ImageError: the VM image has pi 1\.5\.2, and config\/image\/build\.json pins 1\.6\.0: build it again with docker compose run --rm build-image$/)
+  assert.throws(() => check({ pinned: '1.6.0' }), /^ImageError: the VM image has pi 1\.5\.2, and config\/image\/build\.json pins 1\.6\.0: build it again with scooter build-image$/)
   assert.throws(() => check({ arch: 'aarch64' }), /was built for x86_64, and this machine is aarch64/)
   // A zone is written as the tz database writes it: the image's C library looks it up as a file.
   assert.throws(() => check({ timeZone: 'Asia/KOLKATA' }), /SCOOTER_TZ is Asia\/KOLKATA, which isn't a time zone the VM image knows/)
   assert.equal(check({ timeZone: 'America/New_York' }).builtAt, '2026-11-16T00:56:54Z')
 
-  assert.throws(() => checkImage({ dir: path.join(dir, 'none'), pinned: '1.5.2', timeZone: 'UTC' }), /there is no VM image in .*none: build it with docker compose run --rm build-image$/)
+  assert.throws(() => checkImage({ dir: path.join(dir, 'none'), pinned: '1.5.2', timeZone: 'UTC' }), /there is no VM image in .*none: build it with scooter build-image$/)
   fs.writeFileSync(path.join(image, IMAGE_RECORD), '{"pi":"1.5.2"}')
   assert.throws(() => check(), /builtAt must be a UTC time; arch must be a string; zones must list time zones/)
   fs.rmSync(path.join(image, IMAGE_RECORD))
@@ -153,7 +153,7 @@ test('image: a missing image, or one built for another pi, stops the runner with
   const openSandbox = options => openGondolinSandbox({ ...options, kvmDevice: '/dev/null' })
 
   assert.equal(await runRunner({ settings, stderr, openSandbox, clock: prepared.clock }), 2)
-  assert.match(errors.join(''), /^scooter runner: there is no VM image in .*runner\/image: build it with docker compose run --rm build-image/)
+  assert.match(errors.join(''), /^scooter runner: there is no VM image in .*runner\/image: build it with scooter build-image/)
 
   makeFakeImage(paths.runnerImage, { pi: '1.4.0' })
   const { record } = await recordImage(paths.runnerImage, { proc: prepared.proc })
@@ -223,7 +223,7 @@ test('image: build-image runs Gondolin\'s chroot build as root, uses Docker or P
   assert.deepEqual(buildMethod({ isRoot: false, find: finder(['podman']) }), { native: false, runtime: 'podman' })
   assert.throws(
     () => buildMethod({ isRoot: false, find: finder([]) }),
-    /^ImageError: build-image runs in a privileged container of its own: docker compose run --rm build-image /,
+    /^ImageError: build-image runs in a privileged container of its own via `scooter build-image` /,
   )
 })
 
@@ -319,7 +319,7 @@ test("image: a user who can't write the data folder, or the runner's, is told wh
   const refused = error => error instanceof ImageError && error.setup
   await assert.rejects(
     buildImage({ paths, proc, log, isRoot: false, build, fetch }),
-    error => refused(error) && error.message === `build-image can't write in ${paths.dataDir} (EACCES): run docker compose run --rm build-image, or run as a user who can write the data folder`,
+    error => refused(error) && error.message === `build-image can't write in ${paths.dataDir} (EACCES): run scooter build-image, or run as a user who can write the data folder`,
   )
   // A runner's folder it can't write, where it holds its socket.
   fs.chmodSync(paths.dataDir, 0o755)
@@ -513,6 +513,6 @@ test('image: scooter build-image reads only where Scooter\'s folders are, and a 
       stderr: { write: text => methodErr.push(text) },
     })
     assert.equal(methodCode, 2)
-    assert.match(methodErr.join(''), /^scooter build-image: build-image runs in a privileged container of its own: docker compose run --rm build-image /)
+    assert.match(methodErr.join(''), /^scooter build-image: build-image runs in a privileged container of its own via `scooter build-image` /)
   }
 })

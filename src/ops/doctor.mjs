@@ -1,6 +1,6 @@
 // `scooter doctor`: checks what the runner needs, and changes nothing.
 //
-// It runs in the runner's container, as `scooter-runner`: `docker compose run --rm runner doctor`.
+// It runs in the runner's container, as `scooter-runner`, via the host CLI (`scooter doctor`).
 // It reports, each with its fix when it isn't as it should be:
 // - which accelerator pi's VMs can use, and, without KVM, how to enable it in this setup;
 // - QEMU;
@@ -41,9 +41,9 @@ const octal = mode => `0${(mode & 0o7777).toString(8)}`
 // in every Docker setup, and compose.yaml's two KVM files give it the device.
 export function kvmFix(problem, { runnerUser = USERS.runner } = {}) {
   if (problem === 'ENOENT') {
-    return "the runner's container has no /dev/kvm: on a host that has KVM, add compose.kvm.yaml (rootful Docker) or compose.kvm-rootless.yaml (rootless Docker) to COMPOSE_FILE in .env, as each of them says, and start the runner again; otherwise turn on virtualization in the host's firmware, or nested virtualization if it is itself a VM"
+    return "the runner's container has no /dev/kvm: on a host that has KVM, run scooter init (which configures compose.kvm.yaml for rootful Docker or compose.kvm-rootless.yaml for rootless Docker in .env) and scooter restart runner; otherwise turn on virtualization in the host's firmware, or nested virtualization if it is itself a VM"
   }
-  return `${runnerUser} can't open /dev/kvm in its container (${problem}): with rootful Docker, compose.kvm.yaml gives it the host's kvm group, with KVM_GID in .env set to the group's id (getent group kvm); with rootless Docker, the udev rule compose.kvm-rootless.yaml gives lets the uid ${runnerUser} has on the host open it`
+  return `${runnerUser} can't open /dev/kvm in its container (${problem}): with rootful Docker, run scooter init (which sets compose.kvm.yaml and KVM_GID in .env) and scooter restart runner; with rootless Docker, run scooter init and apply the one-time udev rule it prints so the host uid of ${runnerUser} can open /dev/kvm`
 }
 
 // The accelerator check, for `setting`, `AGENT_ACCEL`, and `problem`, from `kvmProblem`.
@@ -62,7 +62,7 @@ export function qemuCheck({ program, find = findProgram }) {
   const missing = [program, 'qemu-img'].filter(name => find(name) === null)
   if (missing.length === 0) return { name: 'QEMU', status: 'ok', text: `${program} and qemu-img` }
   const packages = program.endsWith('x86_64') ? 'qemu-system-x86 qemu-utils' : 'qemu-system-arm qemu-utils'
-  return { name: 'QEMU', status: 'fail', text: `${missing.join(' and ')} ${missing.length === 1 ? "isn't" : "aren't"} on the PATH`, fix: `rebuild the Docker image (docker compose build), or install QEMU (${packages}) when running locally` }
+  return { name: 'QEMU', status: 'fail', text: `${missing.join(' and ')} ${missing.length === 1 ? "isn't" : "aren't"} on the PATH`, fix: `rebuild the Docker image (scooter build), or install QEMU (${packages}) when running locally` }
 }
 
 // The checks of the data folder's folders against `dataFolders`, for the users' ids. The
@@ -87,7 +87,7 @@ export function folderChecks(paths, ids) {
 }
 
 function fixFolder(folder, owner, mode) {
-  return `docker compose run --rm --entrypoint sh bridge -c 'chown ${owner.uid}:${owner.gid} ${folder} && chmod ${octal(mode)} ${folder}'`
+  return `ensure ${folder} is owned by ${owner.uid}:${owner.gid} with mode ${octal(mode)} (rebuild with scooter build and use the named data volume, or restore from a backup with scooter restore)`
 }
 
 // The check that a VM boots, for what `bootCheck` returned, or the error it threw, and the
@@ -99,7 +99,7 @@ export function bootCheckResult({ booted = null, error = null }) {
     name,
     status: 'fail',
     text: `a VM didn't boot from the image: ${error.message}`,
-    fix: 'if KVM is in use, as on a machine that is itself a VM, enable nested virtualization for it, or set AGENT_ACCEL=emulation in runner.env beside compose.yaml; otherwise build the image again, with docker compose run --rm build-image',
+    fix: 'if KVM is in use, as on a machine that is itself a VM, enable nested virtualization for it, or set AGENT_ACCEL=emulation in runner.env and run scooter restart runner; otherwise build the image again with scooter build-image',
   }
 }
 
@@ -228,7 +228,7 @@ export async function runChecks({ settings, runner, proc, fetch = globalThis.fet
       name: 'zone rules',
       status: 'fail',
       text: `${error.code === undefined ? error.message : `${error.code}: ${error.message}`}; the runner doesn't start without them`,
-      fix: 'put the code back as the repository has it, git checkout -- src/runner/vm/icu-tz, then docker compose build',
+      fix: 'put the code back as the repository has it, git checkout -- src/runner/vm/icu-tz, then run scooter build and scooter restart runner',
     })
   }
 
@@ -240,7 +240,7 @@ export async function runChecks({ settings, runner, proc, fetch = globalThis.fet
     const image = runner.checkImage({ dir: paths.runnerImage, pinned, timeZone: settings.timeZone })
     checks.push({ name: 'VM image', status: 'ok', text: `built ${image.builtAt}, with pi ${pinned}, which config/image/build.json pins` })
   } catch (error) {
-    checks.push({ name: 'VM image', status: 'fail', text: error.message, fix: 'docker compose run --rm build-image, with the runner stopped' })
+    checks.push({ name: 'VM image', status: 'fail', text: error.message, fix: 'scooter stop runner && scooter build-image && scooter start runner' })
   }
   // A VM boots from the image, when everything it needs is there.
   if (runner.bootCheck && checks.every(check => check.status !== 'fail' || check.name === 'config' || check.name === 'zone rules')) {
@@ -264,7 +264,7 @@ export async function runChecks({ settings, runner, proc, fetch = globalThis.fet
       name: 'folders',
       status: 'fail',
       text: `there is no user ${missing.join(', ')} on this machine, so the owners of the folders can't be checked`,
-      fix: "run doctor in Scooter's Docker image, which defines Scooter's users: docker compose run --rm runner doctor",
+      fix: "run scooter doctor from the host (which runs inside Scooter's Docker image where Scooter's users are defined)",
     })
   } else {
     checks.push(...folderChecks(paths, ids))
@@ -300,7 +300,7 @@ export function reportText(checks) {
 export async function wrongUser({ proc = createProc({ log: createLog({ component: 'doctor' }) }), uid = process.getuid?.() } = {}) {
   const runnerUser = await proc.findUser(USERS.runner)
   if (runnerUser === null || runnerUser.uid === uid) return null
-  return `doctor checks what the runner can reach, so it runs as ${USERS.runner}, not as uid ${uid}: docker compose run --rm runner doctor`
+  return `doctor checks what the runner can reach, so it runs as ${USERS.runner}, not as uid ${uid}: scooter doctor`
 }
 
 // `scooter doctor`: prints the checks. Exits with 0 when nothing failed, and 1 when something did.

@@ -73,7 +73,7 @@ Each component, its document, and its files. Every file under `src/` belongs to 
 | The sandbox and the VM image | [sandbox.md](architecture/sandbox.md) | `src/runner/sandbox/index.mjs`, `src/runner/sandbox/gondolin.mjs`, `src/runner/sandbox/view.mjs`, `src/runner/sandbox/accel.mjs`, `src/runner/sandbox/image.mjs`, `config/image/build.json` |
 | The network policy | [network-policy.md](architecture/network-policy.md) | `src/runner/sandbox/policy.mjs`, `src/runner/sandbox/netlog.mjs`, `src/common/netlog.mjs` |
 | The agent and its instructions | [agent.md](architecture/agent.md) | `src/runner/vm/skills/scooter/SKILL.md`, `src/runner/vm/bin/show.mjs`, `src/runner/vm/bin/send.mjs`, `src/runner/vm/bin/mark.mjs`, `src/runner/vm/icu-tz/zoneinfo64.res`, `src/runner/vm/icu-tz/metaZones.res`, `src/runner/vm/icu-tz/timezoneTypes.res`, `src/runner/vm/icu-tz/windowsZones.res`, `src/runner/vm/icu-tz/release.txt`, `src/runner/vm/icu-tz/LICENSE`, `src/runner/vm/icu-tz/README.md`, `config/prompts/lifelog.md`, `config/skills/expenses/SKILL.md`, `config/skills/flights/SKILL.md`, `config/skills/meals/SKILL.md`, `config/skills/people/SKILL.md`, `config/skills/runs/SKILL.md`, `config/skills/stays/SKILL.md` |
-| Configuration and the CLI | [configuration.md](architecture/configuration.md) | `src/cli.mjs`, `src/common/settings.mjs`, `src/common/limits.mjs`, `src/runner/config.mjs`, `config/agents.yaml`, `bridge.env.example`, `runner.env.example` |
+| Configuration and the CLI | [configuration.md](architecture/configuration.md) | `src/host/cli.mjs`, `src/host/docker.mjs`, `src/host/init.mjs`, `src/host/validate.mjs`, `src/cli.mjs`, `src/common/settings.mjs`, `src/common/limits.mjs`, `src/runner/config.mjs`, `config/agents.yaml`, `bridge.env.example`, `runner.env.example` |
 | Install and Docker | [install.md](architecture/install.md) | `src/ops/layout.mjs`, `src/ops/doctor.mjs`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `compose.kvm.yaml`, `compose.kvm-rootless.yaml` |
 
 The exchange, the folder the two services coordinate through, is a component of its own, since both services follow its two contracts. The runner is two components, its planner and service, and a run with the agent's folder, which the runner owns and is the only committer of: one document would be too long to read whole. `src/common/` is split by what each file defines: a format goes with the component that owns the contract, and what belongs to no side is shared code.
@@ -85,7 +85,7 @@ The exchange, the folder the two services coordinate through, is a component of 
 | Level | What | How it's treated |
 |---|---|---|
 | The owner | Their WhatsApp IDs ([Owner matching](architecture/whatsapp.md#owner-matching)); their email addresses, when the mail passes DMARC ([The sender check](architecture/email.md#the-sender-check)) | The only source of instructions |
-| Scooter's own code | The bridge and the runner | Holds the secrets. The bridge's process loads no third-party library; the runner's loads `yaml` and Gondolin |
+| Scooter's own code | The host CLI, the bridge and the runner | The host CLI checks env files on the host without printing values and wraps Docker Compose. The bridge and the runner hold their own secrets in separate containers. The bridge's process loads no third-party library; the runner's loads `yaml` and Gondolin; the host CLI loads `commander` and `yaml` |
 | Third-party programs that face the outside | wacli; the email reader, with `imapflow` and `postal-mime` | Their own users, their own folders, only their own settings. What they hand over is validated |
 | A third-party program with the bridge's privileges | restic | Pinned and checksummed ([Running restic](architecture/backups.md#running-restic)) |
 | The agent | pi, and the model behind it | No secrets, no network of its own, and only what `writes` names, its session, and its places in `run/` for `send` and `mark`, to write. What it writes passes the file check and git, and what `send` and `mark` leave is read as files it controls; nothing it prints decides anything, and of a run that fails only the last line on stderr is read, for OpenRouter's own words |
@@ -170,7 +170,7 @@ The bridge, as root, takes what it needs out of three folders other users contro
 | OpenRouter key | `runner.env` | Gondolin's secret table in the runner; requests to `openrouter.ai` |
 | The policy's certificate authority key | the runner's home, under `runner/` | the runner |
 
-- Compose passes `bridge.env` only to the bridge and `runner.env` only to the runner (and when `SCOOTER_ENV_DIR` is set in development, each reads only its own file), so neither sees the other's secrets.
+- Compose passes `bridge.env` only to the bridge and `runner.env` only to the runner (and when `SCOOTER_ENV_DIR` is set in development, each reads only its own file), so neither sees the other's secrets. The host CLI validates each file on the host without printing any value, strips stray `COMPOSE_*` and Scooter secret variables from Docker's environment, and never puts an env value on a command line.
 - Within the bridge, each program gets only its own settings: [wacli](architecture/whatsapp.md#running-wacli), [the email reader](architecture/email.md#the-email-reader) and [restic](architecture/backups.md#running-restic).
 - pi sees a placeholder where the key would be, which is worthless outside the runner.
 - No secret goes on a command line, where every user of the machine can read it, except the webhook secret ([Running wacli](architecture/whatsapp.md#running-wacli)).
@@ -204,8 +204,9 @@ The interfaces between components. Changing one means changing both sides. Each 
 ## The code's layers
 
 ```
-src/cli.mjs ──▶ one side per CLI command
+src/cli.mjs ──▶ one side per in-container CLI command
 
+src/host    ──▶ src/common          commander, yaml
 src/bridge  ──▶ src/common          no third-party libraries
 src/runner  ──▶ src/common          yaml (config only), @earendil-works/gondolin (sandbox only)
 src/mail    ──▶ src/common (part)   imapflow, postal-mime
@@ -215,13 +216,13 @@ src/ops     ──▶ src/common          layout and doctor
 The rules, which `test/imports.test.mjs` checks by reading every file under `src/` (`test/support/imports.mjs`):
 
 1. `src/common` imports nothing from the other folders.
-2. `src/bridge` and `src/runner` never import each other. They share only what is in `src/common`. `src/ops` imports only `src/common`.
+2. `src/bridge` and `src/runner` never import each other. They share only what is in `src/common`. `src/ops` and `src/host` each import only themselves and `src/common`.
 3. `src/mail` imports from `src/common` only `files`, `limits` and `log`, and doesn't reach `settings.mjs` through another module either.
-4. Each of the four libraries is imported only where the diagram allows, `yaml` only by `src/runner/config.mjs` and Gondolin only in `src/runner/sandbox/`, and nothing else is imported that isn't a `node:` module. `src/cli.mjs` imports a CLI command's code only with `import()`, so a CLI command loads only its side.
+4. Well-used public third-party libraries that reduce code size are allowed across the stack, pinned to exact versions in `package.json` with `ignore-scripts=true` in `.npmrc`. Each library is allowed only where the diagram names it (`commander` in `src/host/`, `yaml` in `src/runner/config.mjs` and `src/host/`, Gondolin in `src/runner/sandbox/`, `imapflow` and `postal-mime` in `src/mail/`), and nothing else is imported that isn't a `node:` module. `src/cli.mjs` imports an in-container CLI command's code only with `import()`, so each command loads only its side.
 5. One place for each outside contact, as the test sees it:
    - only `src/bridge/store.mjs` appends to the datastore: only it imports `encodeLine`, and nothing in `src/common/datastore/` calls a function that changes a file;
    - only `src/common/proc.mjs` imports `node:child_process`, and in the bridge only the two channel modules, `backup.mjs` and `main.mjs`, which makes the one `proc` the bridge shares and looks up its users, import `proc.mjs`;
-   - the strings `'wacli'`, `'restic'` and the email reader's path appear only in the module that runs that program: `whatsapp.mjs`, `backup.mjs` and `email.mjs` (`paths.mjs` may name wacli's folder).
+   - the strings `'wacli'`, `'restic'` and the email reader's path appear only in the module that runs that program: `whatsapp.mjs`, `backup.mjs` and `email.mjs` (`paths.mjs` may name wacli's folder), and `'docker'` appears only in `src/host/docker.mjs` (and `src/runner/sandbox/image.mjs` for Gondolin's local container-build fallback).
 6. Every tuning number is in `src/common/limits.mjs`. No scan can tell a tuning number from any other number, so no test checks this one.
 
 ## Why it is built this way
@@ -251,7 +252,7 @@ These were settled with the owner. **Don't change any of them without asking the
 | Sandbox | pi runs in a fresh Gondolin micro-VM for every batch. The runner holds the OpenRouter key and swaps it in on pi's requests; pi only ever sees a placeholder. |
 | Data retention | Every OpenRouter request goes only to endpoints that keep no prompts or responses. The runner adds OpenRouter's zero-data-retention flag to each request (`OPENROUTER_ZDR=on`, the default), and the owner also enforces it on Scooter's OpenRouter key. |
 | Number of agents | One agent of `agents.yaml`, named `lifelog`. The config format allows more later; v2 refuses more than one. A job of `scooter backfill` can also run an agent given in a file, which writes only in its own folder and sends nothing, to try a prompt or a skill against history (issue 25, [Backfill](architecture/backfill.md)). |
-| Code | Node.js, ES modules. The runner uses `yaml` to read `agents.yaml`, and `@earendil-works/gondolin` to run pi in a VM, each pinned to an exact version. The email reader, which runs apart as its own user, uses `imapflow` and `postal-mime`. The bridge uses no third-party library. Tests use `node:test`. |
+| Code | Node.js, ES modules. Well-used public third-party libraries that reduce code size are allowed across the stack, each pinned to an exact version in `package.json` with `ignore-scripts=true` in `.npmrc`: the host CLI uses `commander` and `yaml`; the runner uses `yaml` and `@earendil-works/gondolin`; the email reader, which runs apart as its own user, uses `imapflow` and `postal-mime`; the bridge uses no third-party library. Tests use `node:test`. |
 | Platforms | Linux, on amd64 and arm64. pi's VMs run fast with KVM, and fall back to much slower emulation where it isn't available, such as in a container that can't open `/dev/kvm`. macOS comes later, and nothing is built or tested for it until then: Scooter is Linux-only for now. |
 | Deployment | Docker Compose only: one image and two services (`bridge` and `runner`), with no published ports. |
 | Backups | restic 0.19.1 to an S3-compatible bucket (Cloudflare R2 or Backblaze B2), encrypted on the server before upload, nightly. Consistency comes from stopping the writers for the length of the backup, not from snapshots. |
@@ -295,7 +296,7 @@ The project's own names, each used one way in these documents.
 | email reader | The program, run as `scooter-mail`, that reads the mailbox |
 | spool | `mail/spool/`, where the email reader hands each email over as a folder |
 | sender check | The bridge's test that an email is the owner's |
-| CLI command | A command of `src/cli.mjs`, such as `scooter status` or `scooter restore`. Scooter takes no command by message: whatever the owner sends is a message |
+| CLI command | A command of the host `scooter` CLI (`src/host/cli.mjs`), which wraps Docker Compose and the in-container entrypoint (`src/cli.mjs`), such as `scooter status`, `scooter restore`, or `scooter backfill`. Scooter takes no command by message: whatever the owner sends is a message |
 | exchange | `exchange/`, the runner's folder that holds the outbox and the locks |
 | outbox | Where messages to send wait as entries: the runner's, `exchange/outbox/`, and the bridge's own, `bridge/outbox/` |
 | entry | One message to send, a folder holding `entry.json` |
@@ -346,7 +347,7 @@ The project's own names, each used one way in these documents.
 | The runner's files that `scooter status` reads | `src/common/agentstate.mjs`, `src/common/runnerstatus.mjs`, `src/common/jobfile.mjs`, `src/bridge/status.mjs` | `test/agentstate.test.mjs`, `test/runnerfiles.test.mjs`, `test/jobfile.test.mjs`, `test/status.test.mjs`, `test/backfill.test.mjs` | [State](architecture/runner.md#state), [status.json](architecture/runner.md#statusjson), [The job's file](architecture/backfill.md#the-jobs-file), [scooter status](architecture/bridge.md#scooter-status) |
 | A constant | `src/common/limits.mjs` | `test/limits.test.mjs` | the document of the component that uses it; [Constants](architecture/configuration.md#constants) |
 | A setting | `src/common/settings.mjs`, the example env file | `test/settings.test.mjs`, `test/cli.test.mjs` | the document of the component that reads it; [The env files](architecture/configuration.md#the-env-files) |
-| A CLI command | `src/cli.mjs` | `test/cli.test.mjs` | [The CLI](architecture/configuration.md#the-cli), and the document of the component it belongs to |
+| A CLI command | `src/host/`, `src/cli.mjs` | `test/host-cli.test.mjs`, `test/cli.test.mjs` | [The CLI](architecture/configuration.md#the-cli), and the document of the component it belongs to |
 | `agents.yaml` | `src/runner/config.mjs`, `config/agents.yaml` | `test/config.test.mjs`, `test/instructions.test.mjs` | [agents.yaml](architecture/configuration.md#agentsyaml) |
 | The runner's start, loop and restarts | `src/runner/main.mjs`, `src/runner/restarts.mjs`, `src/runner/status.mjs` | `test/runner.test.mjs`, `test/restarts.test.mjs`, `test/runnerfiles.test.mjs` | [the runner](architecture/runner.md) |
 | When the agent runs, the batch, the prompt and its variables | `src/runner/triggers.mjs`, `src/runner/batch.mjs`, `src/runner/prompt.mjs`, `src/runner/config.mjs` | `test/triggers.test.mjs`, `test/batch.test.mjs`, `test/planning.test.mjs`, `test/config.test.mjs` | [the runner](architecture/runner.md) |

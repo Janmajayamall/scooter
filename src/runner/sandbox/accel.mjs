@@ -46,9 +46,9 @@ export function kvmProblem(device = KVM_DEVICE) {
 export function kvmHelp(problem, device = KVM_DEVICE) {
   const access =
     problem === 'ENOENT'
-      ? `${device} doesn't exist: this machine has no KVM, or the runner's container wasn't given ${device}. Turn on virtualization in the host's firmware (or nested virtualization if it is itself a VM), and pass ${device} to the runner with compose.kvm.yaml (rootful Docker) or compose.kvm-rootless.yaml (rootless Docker)`
-      : `${device} can't be opened for reading and writing (${problem}). Pass the device to the runner with compose.kvm.yaml and KVM_GID (rootful Docker) or compose.kvm-rootless.yaml and the udev rule of the README (rootless Docker)`
-  return `${access}. \`docker compose run --rm runner doctor\` says which case this is.`
+      ? `${device} doesn't exist: this machine has no KVM, or the runner's container wasn't given ${device}. Turn on virtualization in the host's firmware (or nested virtualization if it is itself a VM), then run \`scooter init\` and \`scooter restart runner\``
+      : `${device} can't be opened for reading and writing (${problem}). Run \`scooter init\` (and apply the udev rule it prints under rootless Docker), then \`scooter restart runner\``
+  return `${access}. \`scooter doctor\` says which case this is.`
 }
 
 // Picks the accelerator for `setting`, `AGENT_ACCEL`'s value. Returns `{ accel, qemu, fellBack }`:

@@ -15,7 +15,7 @@
 //   write nothing then.
 // - A run recorded since the start makes it the first in a row again: what stops it from then on
 //   isn't a fault that stops every run. A stop it was asked for, by SIGTERM or SIGINT, makes it
-//   none: `docker compose restart runner`, `docker compose stop`, `up`, and the machine's shutdown
+//   none: `scooter restart runner`, `scooter stop`, and the machine's shutdown
 //   all end the waiting.
 // - The first wait in a row tells the owner, once, why and until when; `scooter status` says so
 //   while it lasts, from `status.json`. The reason is the error's code or name, never its message.
