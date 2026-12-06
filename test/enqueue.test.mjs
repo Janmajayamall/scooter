@@ -178,8 +178,8 @@ test('backfill command: an agent of agents.yaml, its skills and its writes, each
   const { queue } = setup(t)
   await refusal(queue(['lifelog-old']), ['agents.yaml has no agent called lifelog-old; it has lifelog'])
   await refusal(queue(['lifelog', '--skills', 'books', 'people', 'swimming', '--writes', 'datastore/', 'agents/lifelog/views/a.csv']), [
-    '--skills names books, which is no skill of lifelog: its skills are expenses, runs, meals, travel, people',
-    '--skills names swimming, which is no skill of lifelog: its skills are expenses, runs, meals, travel, people',
+    '--skills names books, which is no skill of lifelog: its skills are expenses, runs, meals, flights, stays, people',
+    '--skills names swimming, which is no skill of lifelog: its skills are expenses, runs, meals, flights, stays, people',
     "--writes 1 is datastore/, which isn't in the writes of lifelog: a job may change only what its agent may",
   ])
 })
@@ -193,7 +193,7 @@ test('backfill command: an agent of agents.yaml without a trigger for new messag
   ])
   await refusal(queue(['lifelog', '--skills', 'books']), [
     "lifelog has no trigger on: new-messages in agents.yaml: a job's runs are given the lines of its channels, so this one would be given none",
-    '--skills names books, which is no skill of lifelog: its skills are expenses, runs, meals, travel, people',
+    '--skills names books, which is no skill of lifelog: its skills are expenses, runs, meals, flights, stays, people',
   ])
   assert.equal(fs.existsSync(paths.agentJobs('lifelog')), false)
 })
@@ -257,12 +257,12 @@ test('backfill command: an agent given in a file, read now and kept in the job, 
     }
   }
   assert.deepEqual(await faults(own.replace('sends: []', 'sends: [whatsapp]').replace('writes: [agents/lifelog-try/views/]', 'writes: [agents/lifelog/views/]')), [
-    "<file>, line 15: agents.lifelog-try.writes[0] is agents/lifelog/views/, which isn't in agents/lifelog-try/: an agent given in a file writes only in its own folder",
-    '<file>, line 16: agents.lifelog-try.sends must be []: an agent given in a file sends nothing',
+    "<file>, line 16: agents.lifelog-try.writes[0] is agents/lifelog/views/, which isn't in agents/lifelog-try/: an agent given in a file writes only in its own folder",
+    '<file>, line 17: agents.lifelog-try.sends must be []: an agent given in a file sends nothing',
   ])
   assert.deepEqual(await faults(exampleYaml()), [
     '<file>, line 3: agents.lifelog is the name of an agent of agents.yaml: an agent given in a file needs a name of its own, and runs in a folder of its own',
-    '<file>, line 16: agents.lifelog.sends must be []: an agent given in a file sends nothing',
+    '<file>, line 17: agents.lifelog.sends must be []: an agent given in a file sends nothing',
   ])
   assert.deepEqual(await faults('agents: ['), ['<file>, line 1: Flow sequence in block collection must be sufficiently indented and end with a ]'])
   await refusal(queue(['--agent-file', path.join(paths.dataDir, 'none.yaml')]), [`--agent-file ${path.join(paths.dataDir, 'none.yaml')} can't be read (ENOENT)`])
@@ -281,7 +281,7 @@ test('backfill command: its exit codes: 2 for a call or a configuration it can\'
   fs.writeFileSync(paths.agentsYaml, exampleYaml().replace('reply_mode: quiet', 'reply_mode: chatty'))
   const config = await run(['lifelog'])
   assert.equal(config.code, 2)
-  assert.match(config.err, /^scooter backfill: .*agents\.yaml, line 18: agents\.lifelog\.reply_mode must be quiet or confirm\n$/)
+  assert.match(config.err, /^scooter backfill: .*agents\.yaml, line 19: agents\.lifelog\.reply_mode must be quiet or confirm\n$/)
   fs.writeFileSync(paths.agentsYaml, exampleYaml())
   fs.appendFileSync(paths.dayLog('2026/11/10'), '{"seq": 6, "half\n')
   const damaged = await run(['lifelog'])

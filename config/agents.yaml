@@ -9,7 +9,8 @@ agents:
       - skills/expenses
       - skills/runs
       - skills/meals
-      - skills/travel
+      - skills/flights
+      - skills/stays
       - skills/people
     # What the agent's VM sees, and what it may change: paths relative to the data folder, a
     # folder ending in /. reads is optional, and is this when left out.

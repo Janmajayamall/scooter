@@ -175,7 +175,7 @@ These rules, and those of [After a successful run](#after-a-successful-run), fix
 
 | Path | Holds | In git |
 |---|---|---|
-| what `writes` names in it | with the default configuration, `views/`, with `expenses.csv`, `runs.csv`, `meals.csv`, `travel.csv` and `people.csv`, and `memory/`, with `preferences.md` and `needs-review.md` ([Memory](agent.md#memory)) | yes |
+| what `writes` names in it | with the default configuration, `views/`, with `expenses.csv`, `runs.csv`, `meals.csv`, `flights.csv`, `stays.csv` and `people.csv`, and `memory/`, with `preferences.md` and `needs-review.md` ([Memory](agent.md#memory)) | yes |
 | `sessions/` | pi's sessions, hidden from the agent's own runs ([The session's copy](#the-sessions-copy)) | no |
 | `run/` | made again before each run: `config/`, `skills/`, `bin/`, `icu-tz/`, `index.txt`, `session/` and `send/`, and `marks.txt` once `mark` makes it ([A run](#a-run)) | no |
 | `state.json` | the runner's state ([State](runner.md#state)) | no |
