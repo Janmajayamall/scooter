@@ -1,6 +1,6 @@
 # View updates, Docker-only deployment, and the host `scooter` CLI
 
-Status: active. Written 2026-12-06 from the owner's requirements and planning decisions of 2026-12-06.
+Status: completed. Written 2026-12-06 from the owner's requirements and planning decisions of 2026-12-06. Pieces 1 to 3 were merged on 2026-12-06, as pull requests 46, 47 and 48, and the plan moved to this folder on 2026-12-06.
 
 Every agent of this work is new, remembers nothing, and starts here. Read [`docs/plans/roles.md`](../../roles.md) first (both "For every role" and your own role), then this plan whole, then [`AGENTS.md`](../../../AGENTS.md) and what it tells you to read. Your prompt gives your role (implementer, reviewer, or fixer) and a piece's number. [How the work runs](#how-the-work-runs) says what applies to this plan, the piece's own heading says what the piece covers, and [This machine](#this-machine) says how to run things here.
 
