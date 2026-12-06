@@ -12,7 +12,7 @@ import { icuTzRelease } from '../src/runner/agentdir.mjs'
 import { ConfigError, loadConfig } from '../src/runner/config.mjs'
 import { IMAGE_RECORD, checkImage, machineArch, pinnedPiVersion, qemuProgram, readBuildFile } from '../src/runner/sandbox/image.mjs'
 import { kvmProblem } from '../src/runner/sandbox/accel.mjs'
-import { ZDR_ENDPOINTS_URL, accelCheck, bootCheckResult, envFileCheck, kvmFix, openRouterChecks, reportText, runChecks, wrongUser } from '../src/ops/doctor.mjs'
+import { ZDR_ENDPOINTS_URL, accelCheck, bootCheckResult, envFileCheck, kvmFix, openRouterChecks, reportText, runChecks, runDoctor, wrongUser } from '../src/ops/doctor.mjs'
 import { USERS, dataFolders } from '../src/ops/layout.mjs'
 import { makePaths } from '../src/common/paths.mjs'
 import { makeFakeImage } from './support/fake-image.mjs'
@@ -315,6 +315,56 @@ test('doctor: OpenRouter out of reach, a model with no endpoint that keeps no da
   assert.equal(byName(checks, 'OpenRouter')[0].text, 'openrouter.ai answers (HTTP 503)')
 
   assert.deepEqual(openRouterChecks({ status: 200, endpoints: [] }, { model: MODEL, zdrOn: false })[1], { name: 'ZDR', status: 'ok', text: 'off (OPENROUTER_ZDR=off), so not checked' })
+})
+
+test('doctor: runDoctor uses the environment when SCOOTER_ENV_DIR is unset, empty or spaces, and fails when it is a file', async t => {
+  const stat = t.mock.method(fs, 'statSync')
+  const open = t.mock.method(fs, 'openSync')
+  for (const blank of [undefined, null, '', '   ']) {
+    assert.deepEqual(envFileCheck(blank), { name: 'env files', status: 'ok', text: 'settings come from the environment' })
+  }
+  assert.equal(stat.mock.callCount(), 0)
+  assert.equal(open.mock.callCount(), 0)
+  stat.mock.restore()
+  open.mock.restore()
+
+  const { root, settings, envDir, proc, runner } = install(t)
+  const me = { uid: process.getuid(), gid: process.getgid() }
+  const run = async env => {
+    let out = ''
+    let err = ''
+    const code = await runDoctor({
+      settings,
+      env,
+      stdout: { write: text => (out += text) },
+      stderr: { write: text => (err += text) },
+      runner,
+      proc,
+      fetch: fakeFetch().fetch,
+      root: me,
+    })
+    return { code, out, err }
+  }
+
+  for (const env of [{}, { SCOOTER_ENV_DIR: '' }, { SCOOTER_ENV_DIR: '   ' }]) {
+    const res = await run(env)
+    assert.equal(res.code, 0, res.out)
+    assert.equal(res.err, '')
+    assert.match(res.out, /^ok {4}env files: settings come from the environment$/m)
+    assert.doesNotMatch(res.out, /\/etc\/scooter|none in /)
+    assert.match(res.out, /The runner has what it needs\.\n$/)
+  }
+
+  const notDir = path.join(root, 'not-a-dir')
+  fs.writeFileSync(notDir, 'x')
+  const bad = await run({ SCOOTER_ENV_DIR: notDir })
+  assert.equal(bad.code, 1)
+  assert.equal(bad.err, '')
+  assert.match(bad.out, /^fail {2}env files: .*runner\.env can't be looked at \(ENOTDIR\)/m)
+
+  const withDir = await run({ SCOOTER_ENV_DIR: envDir })
+  assert.equal(withDir.code, 0, withDir.out)
+  assert.match(withDir.out, /^ok {4}env files: runner\.env is the runner's, and bridge\.env out of its reach$/m)
 })
 
 test('doctor: env files come from the environment in Docker, and when SCOOTER_ENV_DIR is set they must keep their modes', { skip: skipIfRoot }, async t => {

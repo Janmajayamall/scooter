@@ -22,9 +22,16 @@ import { limits } from './limits.mjs'
 import { isTimeZone, parseLocalTime } from './time.mjs'
 
 // Optional folder to read `bridge.env` and `runner.env` from (for local development and tests).
-// When unset, as in Docker where Compose loads `env_file` into the container's environment,
-// settings come from the environment alone.
+// When unset, empty, or only spaces, as in Docker where Compose loads `env_file` into the
+// container's environment, settings come from the environment alone.
 export const ENV_DIR_VARIABLE = 'SCOOTER_ENV_DIR'
+
+// The folder to read `<side>.env` from, or null when `SCOOTER_ENV_DIR` is unset, empty, or only
+// spaces (matching the empty-value rule for every setting).
+export function envDirOf(env = process.env) {
+  const value = env[ENV_DIR_VARIABLE]
+  return value === undefined || value.trim() === '' ? null : value
+}
 
 // Every variable of each service. A variable in an env file that isn't in its service's
 // list is an error: a misspelled name would otherwise be ignored without a word, and a key in
@@ -187,8 +194,8 @@ function list(names) {
 export function loadSettings(side, { env = process.env } = {}) {
   if (!Object.hasOwn(VARIABLES, side)) throw new Error(`no such side: ${side}`)
   const problems = []
-  const envDir = env[ENV_DIR_VARIABLE]
-  const fromFile = envDir ? readEnvFile(side, envDir, problems) : new Map()
+  const envDir = envDirOf(env)
+  const fromFile = envDir === null ? new Map() : readEnvFile(side, envDir, problems)
 
   // A variable's value: the environment's if it is set there, else the file's. Empty means unset.
   // The value is taken as it is, since a password may begin or end with a space.
@@ -342,8 +349,8 @@ export function loadSettings(side, { env = process.env } = {}) {
 export function loadFolders(side, { env = process.env } = {}) {
   if (!Object.hasOwn(VARIABLES, side)) throw new Error(`no such side: ${side}`)
   const problems = []
-  const envDir = env[ENV_DIR_VARIABLE]
-  const fromFile = envDir ? readEnvFile(side, envDir, problems) : new Map()
+  const envDir = envDirOf(env)
+  const fromFile = envDir === null ? new Map() : readEnvFile(side, envDir, problems)
   const folder = (name, fallback) => {
     const raw = env[name] !== undefined ? env[name] : fromFile.get(name)
     const value = raw === undefined || raw.trim() === '' ? fallback : raw

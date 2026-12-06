@@ -474,4 +474,45 @@ test('image: scooter build-image reads only where Scooter\'s folders are, and a 
   const bad = await main(['build-image'], { env: { SCOOTER_ENV_DIR: dir, DATA_DIR: 'data' }, stdout: { write: () => {} }, stderr: { write: text => err.push(text) } })
   assert.equal(bad, 2)
   assert.match(err.at(-1), /DATA_DIR must be an absolute path/)
+
+  // Without SCOOTER_ENV_DIR (unset, empty, or spaces), folders come from env alone with no env file read.
+  for (const extra of [{}, { SCOOTER_ENV_DIR: '' }, { SCOOTER_ENV_DIR: '   ' }]) {
+    const envErr = []
+    const envCode = await main(['build-image'], {
+      env: { DATA_DIR: path.join(dir, 'data'), CONFIG_DIR: configDir, ...extra },
+      stdout: { write: () => {} },
+      stderr: { write: text => envErr.push(text) },
+    })
+    assert.equal(envCode, 2)
+    assert.match(envErr.join(''), /^scooter build-image: .*build\.json: alpine\.version must be an Alpine release/)
+    assert.doesNotMatch(envErr.join(''), /runner\.env/)
+  }
+
+  // A regular file as SCOOTER_ENV_DIR fails with ENOTDIR before reading build.json.
+  const notDir = path.join(dir, 'not-a-dir')
+  fs.writeFileSync(notDir, 'x')
+  const fileErr = []
+  assert.equal(
+    await main(['build-image'], { env: { SCOOTER_ENV_DIR: notDir }, stdout: { write: () => {} }, stderr: { write: text => fileErr.push(text) } }),
+    2,
+  )
+  assert.match(fileErr.join(''), /runner\.env can't be read \(ENOTDIR\)/)
+
+  // As an ordinary user without docker or podman on PATH, build-image points to the build-image container.
+  if (!isRoot) {
+    fs.copyFileSync(BUILD_FILE, path.join(configDir, 'image', 'build.json'))
+    const beforePath = process.env.PATH
+    process.env.PATH = ''
+    atEnd(t, () => {
+      process.env.PATH = beforePath
+    })
+    const methodErr = []
+    const methodCode = await main(['build-image'], {
+      env: { DATA_DIR: path.join(dir, 'data'), CONFIG_DIR: configDir },
+      stdout: { write: () => {} },
+      stderr: { write: text => methodErr.push(text) },
+    })
+    assert.equal(methodCode, 2)
+    assert.match(methodErr.join(''), /^scooter build-image: build-image runs in a privileged container of its own: docker compose run --rm build-image /)
+  }
 })

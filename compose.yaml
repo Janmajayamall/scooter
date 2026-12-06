@@ -1,6 +1,7 @@
 # Scooter in Docker Compose: one image, two services, and no published port.
 #
-#   cp bridge.env.example bridge.env && cp runner.env.example runner.env    then fill them in
+#   cp bridge.env.example bridge.env && cp runner.env.example runner.env
+#   chmod 600 bridge.env runner.env              then fill them in
 #   docker compose build
 #   docker compose run --rm build-image          the VM image pi runs in, into the data volume
 #   docker compose up -d

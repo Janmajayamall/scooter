@@ -13,7 +13,7 @@ This document covers the format of each and how it is checked. What a setting or
 ## Files
 
 - `src/cli.mjs`: the one entry point, `scooter <command>`: each CLI command, its side, and its exit codes.
-- `src/common/settings.mjs`: the env files, read and checked for one side: `loadSettings`, `parseEnvFile` and `loadFolders`.
+- `src/common/settings.mjs`: the env files, read and checked for one side: `envDirOf`, `loadSettings`, `parseEnvFile` and `loadFolders`.
 - `src/common/limits.mjs`: the tuning constants, and `overrideLimits`, for the tests.
 - `src/runner/config.mjs`: `agents.yaml`, read and checked, with each skill's `SKILL.md`: `loadConfig`, `parseConfig` and `skillFileProblem`.
 - `config/agents.yaml`: the default `agents.yaml`, which Docker mounts read-only.
@@ -42,7 +42,7 @@ This document covers the format of each and how it is checked. What a setting or
 
 ## The env files
 
-Each service gets its settings from its own env file beside `compose.yaml` (`bridge.env` or `runner.env`), which Compose passes into the container's environment (`env_file:`, [compose.yaml](install.md#composeyaml)), as [Secrets](../ARCHITECTURE.md#secrets) says. In development and tests, setting `SCOOTER_ENV_DIR` tells the loader to read `<side>.env` from that folder instead; when `SCOOTER_ENV_DIR` is unset, as in Docker, settings come from the environment alone.
+Each service gets its settings from its own env file beside `compose.yaml` (`bridge.env` or `runner.env`), which Compose passes into the container's environment (`env_file:`, [compose.yaml](install.md#composeyaml)), as [Secrets](../ARCHITECTURE.md#secrets) says. In development and tests, setting `SCOOTER_ENV_DIR` tells the loader to read `<side>.env` from that folder instead; when `SCOOTER_ENV_DIR` is unset, empty, or only spaces (`envDirOf`), as in Docker, settings come from the environment alone without opening any env file. Pointing `SCOOTER_ENV_DIR` at a non-directory (such as a regular file) fails with `ENOTDIR`.
 
 - **A variable in the environment wins over the file.** A missing file or unset `SCOOTER_ENV_DIR` is no fault, and the environment alone is then enough, as in Docker, where Compose hands each service its file's values as its environment.
 - **An empty value means the variable isn't set:** empty, or only spaces, takes the default, and for a required variable is the same as leaving it out. A variable set but empty in the environment still wins over the file. *Why:* Compose passes `KEY=` on as an empty variable, and the example files have such lines.

@@ -165,6 +165,14 @@ test('cli: a command gets its own side\'s settings and nothing of the other\'s',
   fs.writeFileSync(path.join(dir, 'runner.env'), 'not an env file')
   assert.equal((await run(['bridge-thing'], options)).code, 0)
   assert.equal((await run(['runner-thing'], options)).code, 2)
+
+  // Without SCOOTER_ENV_DIR (unset, empty, or spaces), settings come from env alone with no file read.
+  const read = t.mock.method(fs, 'readFileSync')
+  for (const extra of [{}, { SCOOTER_ENV_DIR: '' }, { SCOOTER_ENV_DIR: '   ' }]) {
+    const res = await run(['bridge-thing'], { env: { OWNER_NUMBER: '+919812345678', ...extra }, commands })
+    assert.equal(res.code, 0, res.err)
+  }
+  assert.equal(read.mock.callCount(), 0)
 })
 
 test('cli: a settings fault stops the command before its code is loaded, and names the variable', async () => {
@@ -298,46 +306,54 @@ test('cli: run as a program, directly and through a link', async t => {
 })
 
 test('cli: scooter runner keeps its own restart waits unconditionally', async t => {
-  const root = makeTestDir(t)
-  const paths = makePaths({ dataDir: path.join(root, 'data'), configDir: path.join(root, 'config') })
-  writeConfig(paths.configDir)
-  fs.mkdirSync(path.dirname(paths.imageBuild), { recursive: true })
-  fs.copyFileSync(BUILD_JSON, paths.imageBuild)
-  makeFakeImage(paths.runnerImage, { ext4: false })
-  fs.writeFileSync(path.join(paths.runnerImage, IMAGE_RECORD), JSON.stringify({ builtAt: '2026-11-18T08:14:00Z', pi: '1.5.2', arch: machineArch(), zones: ['Asia/Kolkata', 'UTC'] }))
-  const now = isoSeconds(Date.now())
-  fs.writeFileSync(paths.runnerRestarts, `${JSON.stringify({ stops: 1, startedAt: now, stoppedAt: now, reason: 'ENOSPC' })}\n`, { mode: 0o600 })
-  const bin = path.join(root, 'bin')
-  fs.mkdirSync(bin)
-  for (const program of [qemuProgram(), 'qemu-img']) fs.writeFileSync(path.join(bin, program), '#!/bin/sh\n', { mode: 0o755 })
+  for (const [label, extraEnv] of [
+    ['unset', {}],
+    ['SCOOTER_RESTART_WAITS=systemd', { SCOOTER_RESTART_WAITS: 'systemd' }],
+  ]) {
+    const root = makeTestDir(t)
+    const paths = makePaths({ dataDir: path.join(root, 'data'), configDir: path.join(root, 'config') })
+    writeConfig(paths.configDir)
+    fs.mkdirSync(path.dirname(paths.imageBuild), { recursive: true })
+    fs.copyFileSync(BUILD_JSON, paths.imageBuild)
+    makeFakeImage(paths.runnerImage, { ext4: false })
+    fs.writeFileSync(path.join(paths.runnerImage, IMAGE_RECORD), JSON.stringify({ builtAt: '2026-11-18T08:14:00Z', pi: '1.5.2', arch: machineArch(), zones: ['Asia/Kolkata', 'UTC'] }))
+    const now = isoSeconds(Date.now())
+    fs.writeFileSync(paths.runnerRestarts, `${JSON.stringify({ stops: 1, startedAt: now, stoppedAt: now, reason: 'ENOSPC' })}\n`, { mode: 0o600 })
+    const bin = path.join(root, 'bin')
+    fs.mkdirSync(bin)
+    for (const program of [qemuProgram(), 'qemu-img']) fs.writeFileSync(path.join(bin, program), '#!/bin/sh\n', { mode: 0o755 })
 
-  const child = spawn(process.execPath, [CLI, 'runner'], {
-    env: {
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-      DATA_DIR: paths.dataDir,
-      CONFIG_DIR: paths.configDir,
-      OPENROUTER_API_KEY: 'sk-or-v1-test',
-      AGENT_ACCEL: 'emulation',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })))
-  atEnd(t, async () => {
-    if (child.exitCode === null) child.kill('SIGKILL')
-    await exited
-  })
-  let stderr = ''
-  const started = new Promise((resolve, reject) => {
-    child.stderr.setEncoding('utf8').on('data', chunk => {
-      stderr += chunk
-      if (stderr.includes('"event":"runner.started"')) resolve()
+    const child = spawn(process.execPath, [CLI, 'runner'], {
+      env: {
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        DATA_DIR: paths.dataDir,
+        CONFIG_DIR: paths.configDir,
+        OPENROUTER_API_KEY: 'sk-or-v1-test',
+        AGENT_ACCEL: 'emulation',
+        ...extraEnv,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
-    child.once('exit', code => reject(new Error(`runner exited early (${code}): ${stderr}`)))
-  })
-  await started
-  const status = readRunnerStatus(paths.runnerStatus)
-  assert.equal(status.restart?.stops, 1, 'scooter runner must keep its own restart waits')
-  assert.equal(status.restart?.reason, 'ENOSPC')
+    const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })))
+    atEnd(t, async () => {
+      if (child.exitCode === null) child.kill('SIGKILL')
+      await exited
+    })
+    let stderr = ''
+    const started = new Promise((resolve, reject) => {
+      child.stderr.setEncoding('utf8').on('data', chunk => {
+        stderr += chunk
+        if (stderr.includes('"event":"runner.started"')) resolve()
+      })
+      child.once('exit', code => reject(new Error(`runner exited early (${label}, ${code}): ${stderr}`)))
+    })
+    await started
+    const status = readRunnerStatus(paths.runnerStatus)
+    assert.equal(status.restart?.stops, 1, `scooter runner must keep its own restart waits (${label})`)
+    assert.equal(status.restart?.reason, 'ENOSPC', label)
+    child.kill('SIGKILL')
+    await exited
+  }
 })
 
 test('cli: package.json points at it', () => {

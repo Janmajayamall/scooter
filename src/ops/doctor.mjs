@@ -29,7 +29,7 @@ import { limits } from '../common/limits.mjs'
 import { createLog } from '../common/log.mjs'
 import { makePaths } from '../common/paths.mjs'
 import { createProc, findProgram } from '../common/proc.mjs'
-import { ENV_DIR_VARIABLE } from '../common/settings.mjs'
+import { envDirOf } from '../common/settings.mjs'
 import { USERS, dataFolders } from './layout.mjs'
 
 // OpenRouter's public list of the endpoints that keep no prompts or responses.
@@ -108,7 +108,7 @@ export function bootCheckResult({ booted = null, error = null }) {
 // or tests), `runner.env` must be the runner's, mode 0600, and `bridge.env` out of its reach.
 export function envFileCheck(envDir = null, { uid = process.getuid?.() } = {}) {
   const name = 'env files'
-  if (!envDir) return { name, status: 'ok', text: 'settings come from the environment' }
+  if (!envDir || envDir.trim() === '') return { name, status: 'ok', text: 'settings come from the environment' }
   const problems = []
   const runnerEnv = path.join(envDir, 'runner.env')
   let present = 0
@@ -305,11 +305,12 @@ export async function wrongUser({ proc = createProc({ log: createLog({ component
 
 // `scooter doctor`: prints the checks. Exits with 0 when nothing failed, and 1 when something did.
 // Run as another user than the runner's, it never starts: `src/cli.mjs` refuses that user first,
-// with 2 (`wrongUser`). `runner` is what `src/cli.mjs` gives it.
-export async function runDoctor({ settings, env = process.env, stdout = process.stdout, stderr = process.stderr, runner }) {
+// with 2 (`wrongUser`). `runner` is what `src/cli.mjs` gives it; `proc`, `fetch` and `root` are
+// for tests.
+export async function runDoctor({ settings, env = process.env, stdout = process.stdout, stderr = process.stderr, runner, proc, fetch = globalThis.fetch, root = { uid: 0, gid: 0 } }) {
   const log = createLog({ component: 'doctor' })
-  const proc = createProc({ log })
-  const envDir = env[ENV_DIR_VARIABLE] || null
+  proc ??= createProc({ log })
+  const envDir = envDirOf(env)
   // Stopped, by a signal of the terminal's or a `kill`, it closes the VM its boot check started
   // before it ends: nothing else stops a VM of Gondolin's whose starter was killed.
   const stopping = new AbortController()
@@ -323,7 +324,7 @@ export async function runDoctor({ settings, env = process.env, stdout = process.
     return [name, handler]
   })
   try {
-    const checks = await runChecks({ settings, runner, proc, envDir, signal: stopping.signal })
+    const checks = await runChecks({ settings, runner, proc, fetch, envDir, root, signal: stopping.signal })
     stdout.write(reportText(checks))
     if (stoppedBy !== null) {
       stderr.write(`scooter doctor: stopped by ${stoppedBy}, before every check was made\n`)

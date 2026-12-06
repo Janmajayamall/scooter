@@ -108,7 +108,7 @@ Gondolin keeps its certificate authority and its session files in the home folde
 - `tmp/` is emptied at every open, before any VM, because a runner that was killed leaves files there.
 - The sandbox refuses to open when a socket's path there would pass 107 bytes, the most a Unix socket's path takes, and says the data folder needs a shorter path. Gondolin puts five sockets in the temporary folder, with names of up to 37 bytes.
 
-*Why the runner sets them:* it then works the same however it was started, as a service, by hand or in a container, and the folder it empties is the one Gondolin uses. Gondolin fixes the folder of its list of running VMs when its module loads, so the module loads only after; under `home/.cache/gondolin/sessions` a socket's path passed 107 bytes with a data folder of 33 bytes. The runner's programs get environments of their own ([Running programs](shared-code.md#running-programs)), so they see none of these.
+*Why the runner sets them:* it then works the same however it was started, in a container or by hand in development, and the folder it empties is the one Gondolin uses. Gondolin fixes the folder of its list of running VMs when its module loads, so the module loads only after; under `home/.cache/gondolin/sessions` a socket's path passed 107 bytes with a data folder of 33 bytes. The runner's programs get environments of their own ([Running programs](shared-code.md#running-programs)), so they see none of these.
 
 ## The boot check
 

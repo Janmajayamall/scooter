@@ -126,7 +126,7 @@ Paths are under the data folder: `DATA_DIR`, `/data` in Docker. The config folde
 
 What each holds: `datastore`, the log and its attachments; `agents`, one folder per agent ([The agent's folder](architecture/run.md#the-agents-folder)); `exchange`, `outbox/` and `locks/`; `runner`, the network log, the VM image, `status.json`, `restarts.json`, the runner's socket, and the runner's home and temporary folder; `bridge`, the bridge's state, its `status.json` in a folder of its own, `status/`, its socket, its own outbox, its sending files, `incoming/` and restic's cache; `wacli`, the WhatsApp session and wacli's message store; `mail`, the email reader's position and its spool; `config`, `agents.yaml`, the prompt, the skills and the VM image's build file, a read-only bind mount of `./config`.
 
-The data folder itself is root's, 0755: every service user passes through it to reach its own. Each service's environment holds only its own settings, and each reads only its own env file ([Secrets](#secrets)). The folders are passive: nothing in them runs. pi sees only what the runner shows its VM: what the agent's `reads` and `writes` name, which the owner may set to name any of these folders ([agents.yaml](architecture/configuration.md#agentsyaml)), and the table gives what the default names.
+The data folder itself is root's, 0755: every service user passes through it to reach its own. Each service gets only its own settings from its own env file ([Secrets](#secrets)). The folders are passive: nothing in them runs. pi sees only what the runner shows its VM: what the agent's `reads` and `writes` name, which the owner may set to name any of these folders ([agents.yaml](architecture/configuration.md#agentsyaml)), and the table gives what the default names.
 
 **One named volume** holds the whole data folder, at `/data` in every container, so that `build-image` and `restore` work on it and the bridge reaches `runner/runner.sock`. What each service reads and writes is kept by the owners and modes above, and a new volume starts as a copy of the image's `/data`, whose folders have them (`dataFolders` in `src/ops/layout.mjs`). *Cost:* read-only mounts were a second wall, and are gone: the bridge, as root, could write `runner/`, which it only reads, and the runner's container sees the names of the bridge's, wacli's and the email reader's folders, not what they hold.
 
@@ -170,7 +170,7 @@ The bridge, as root, takes what it needs out of three folders other users contro
 | OpenRouter key | `runner.env` | Gondolin's secret table in the runner; requests to `openrouter.ai` |
 | The policy's certificate authority key | the runner's home, under `runner/` | the runner |
 
-- The bridge reads `bridge.env` and the runner `runner.env`, each with only what its service needs, and neither reads the other's.
+- Compose passes `bridge.env` only to the bridge and `runner.env` only to the runner (and when `SCOOTER_ENV_DIR` is set in development, each reads only its own file), so neither sees the other's secrets.
 - Within the bridge, each program gets only its own settings: [wacli](architecture/whatsapp.md#running-wacli), [the email reader](architecture/email.md#the-email-reader) and [restic](architecture/backups.md#running-restic).
 - pi sees a placeholder where the key would be, which is worthless outside the runner.
 - No secret goes on a command line, where every user of the machine can read it, except the webhook secret ([Running wacli](architecture/whatsapp.md#running-wacli)).

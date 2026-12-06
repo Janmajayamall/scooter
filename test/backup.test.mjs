@@ -314,7 +314,7 @@ test('backups: restic backs up the folders a backup holds, leaves out the caches
       TZ: 'UTC',
     })
     assert.ok(!call.args.some(arg => arg.includes(BACKUP.password) || arg.includes('key-secret')))
-    // As the bridge's own user: root in an install, which reads every folder it backs up.
+    // As the bridge's own user: root in the bridge container, which reads every folder it backs up.
     assert.equal(call.uid, process.getuid())
   }
 })

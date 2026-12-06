@@ -140,14 +140,14 @@ Keep `RESTIC_PASSWORD` in a password manager too: the env files aren't backed up
 
 ## The env files
 
-Each service reads its own file, so neither sees the other's secrets: the bridge `bridge.env`, the runner `runner.env`, both beside `compose.yaml` (mode 0600). `bridge.env.example` and `runner.env.example` explain every variable.
+Compose passes each service its own file, so neither sees the other's secrets: `bridge.env` for the bridge, `runner.env` for the runner, both beside `compose.yaml` (mode 0600). `bridge.env.example` and `runner.env.example` explain every variable.
 
 - One `KEY=value` a line, no space before the `=`, comments on lines of their own.
 - A value with `$`, `\`, `#` or a double quote in it goes in single quotes, the first right after the `=`: `RESTIC_PASSWORD='pa$$word'`. Nothing is expanded. A value can't hold a single quote.
 - A variable left out takes its default. One already in the service's environment wins over the file.
-- A name the service doesn't know is an error, so a misspelled one doesn't go unnoticed.
+- Compose loads these files into each container's environment (`env_file:`), where Scooter ignores unknown variable names, so double-check names against `bridge.env.example` and `runner.env.example`. Unknown-name checking runs only when Scooter reads an env file directly via `SCOOTER_ENV_DIR` (as in local development and tests).
 
-The ones you set: `OWNER_NUMBER` (bridge) and `OPENROUTER_API_KEY` (runner), always; the mailbox and the bucket, if you use them; `SCOOTER_TZ`, your time zone, the same in both (default `Asia/Kolkata`); and `HOME_CURRENCY` (default `INR`). The others have defaults you can leave: `AGENT_INTERNET=off`, `AGENT_ACCEL=auto`, `BACKUP_TIME=03:30`, `BATCH_SECONDS=8`, `SESSION_ROLLOVER_HOUR=4`, the backups' retention. Restart a service after changing its file.
+The ones you set: `OWNER_NUMBER` (bridge) and `OPENROUTER_API_KEY` (runner), always; the mailbox and the bucket, if you use them; `SCOOTER_TZ`, your time zone, the same in both (default `Asia/Kolkata`); and `HOME_CURRENCY` (default `INR`). The others have defaults you can leave: `AGENT_INTERNET=off`, `AGENT_ACCEL=auto`, `BACKUP_TIME=03:30`, `BATCH_SECONDS=8`, `SESSION_ROLLOVER_HOUR=4`, the backups' retention. Run `docker compose up -d` after changing either file so Compose recreates the service with the new environment.
 
 ## Daily use
 
@@ -433,13 +433,13 @@ The code and its tests run directly as an ordinary user: Node ≥ 22.19, git and
   ```sh
   npm ci && npm test
   ```
-  It needs nothing more, but the tests of real programs need them on the `PATH`: wacli, restic, `mke2fs`, and Docker. It skips the tests that need the VM image, root, or root with `SCOOTER_ROOT_TESTS=1`, and those of a program that isn't installed. Counted: 926 tests, 865 passed, 61 skipped: 43 for the image, 8 for root, 3 for root with `SCOOTER_ROOT_TESTS=1`, 4 for wacli and 3 for restic.
+  It needs nothing more, but the tests of real programs need them on the `PATH`: wacli, restic, `mke2fs`, and Docker. It skips the tests that need the VM image, root, or root with `SCOOTER_ROOT_TESTS=1`, and those of a program that isn't installed. Counted: 927 tests, 866 passed, 61 skipped: 43 for the image, 8 for root, 3 for root with `SCOOTER_ROOT_TESTS=1`, 4 for wacli and 3 for restic.
 - **With the VM image and KVM**, for the tests that boot VMs and run pi in them. They need QEMU, with `qemu-img`, `debugfs`, and an image built from `config/image/build.json`, which the first command builds with Docker or Podman, from the network. `sg kvm` gives the run the `kvm` group, so the VMs use KVM:
   ```sh
   node test/support/build-test-image.mjs ~/scooter-test-image
   SCOOTER_TEST_IMAGE=~/scooter-test-image sg kvm -c 'npm test'
   ```
-  It skips what the plain run skips but the image. Counted, with `GONDOLIN_CPU` as below: 928 tests, 910 passed, 18 skipped, the 8, 3, 4 and 3 above, in about 4 minutes. Without `sg kvm` the VMs run under emulation, many times slower.
+  It skips what the plain run skips but the image. Counted, with `GONDOLIN_CPU` as below: 929 tests, 911 passed, 18 skipped, the 8, 3, 4 and 3 above, in about 4 minutes. Without `sg kvm` the VMs run under emulation, many times slower.
 
   Where QEMU aborts as it starts a VM under KVM, with `PC_MACHINE: Object … is not an instance of type generic-pc-machine`, also set `GONDOLIN_CPU=max,sgx=off`:
   ```sh
@@ -450,7 +450,7 @@ The code and its tests run directly as an ordinary user: Node ≥ 22.19, git and
   ```sh
   docker run --rm -e SCOOTER_ROOT_TESTS=1 -v "$PWD":/src -w /src node:24-trixie sh -c 'npm ci && npm test'
   ```
-  It skips the tests that need the image, those of what a user can't read or write, which root can anyway, and those of programs the container doesn't have. Counted, under rootless Docker: 926 tests, 848 passed, 78 skipped: 43 for the image, 20 for what root can do anyway, 4 for wacli, 4 for `mke2fs`, 4 for restic, 2 for Scooter's users, which `scooter bridge` run as a process needs as root, and 1 for Docker.
+  It skips the tests that need the image, those of what a user can't read or write, which root can anyway, and those of programs the container doesn't have. Counted, under rootless Docker: 927 tests, 849 passed, 78 skipped: 43 for the image, 20 for what root can do anyway, 4 for wacli, 4 for `mke2fs`, 4 for restic, 2 for Scooter's users, which `scooter bridge` run as a process needs as root, and 1 for Docker.
 
 **The zone rules** the agent's VM converts times with ship in `src/runner/vm/icu-tz/`, for one release of the tz database, which `release.txt` names. To update them to a newer one, replace the four files and `release.txt` as [Updating them](docs/architecture/agent.md#updating-them) says, and run the suite.
 

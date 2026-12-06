@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { overrideLimits } from '../src/common/limits.mjs'
-import { SettingsError, loadFolders, loadSettings, parseEnvFile, variablesOf } from '../src/common/settings.mjs'
+import { SettingsError, envDirOf, loadFolders, loadSettings, parseEnvFile, variablesOf } from '../src/common/settings.mjs'
 import { isRoot } from './support/root.mjs'
 import { makeTestDir } from './support/tmp.mjs'
 
@@ -488,17 +488,34 @@ for (const side of ['bridge', 'runner']) {
   })
 }
 
-test('settings: without SCOOTER_ENV_DIR, settings and folders come from the environment alone', t => {
+test('settings: without SCOOTER_ENV_DIR (unset, empty or spaces), settings and folders come from the environment alone; a file fails with ENOTDIR', t => {
+  assert.equal(envDirOf({}), null)
+  assert.equal(envDirOf({ SCOOTER_ENV_DIR: '' }), null)
+  assert.equal(envDirOf({ SCOOTER_ENV_DIR: '   \t ' }), null)
+  assert.equal(envDirOf({ SCOOTER_ENV_DIR: '/tmp/env' }), '/tmp/env')
+
   const read = t.mock.method(fs, 'readFileSync')
-  const bridge = loadSettings('bridge', { env: { OWNER_NUMBER: '+91 98123 45678' } })
-  assert.equal(bridge.dataDir, '/data')
-  assert.equal(bridge.configDir, '/config')
-  const runner = loadSettings('runner', { env: { OPENROUTER_API_KEY: 'sk-or-v1-test' } })
-  assert.equal(runner.dataDir, '/data')
-  assert.equal(runner.configDir, '/config')
-  assert.deepEqual(loadFolders('runner', { env: {} }), { dataDir: '/data', configDir: '/config' })
-  assert.deepEqual(loadFolders('runner', { env: { DATA_DIR: '/srv/d', CONFIG_DIR: '/srv/c' } }), { dataDir: '/srv/d', configDir: '/srv/c' })
+  for (const extra of [{}, { SCOOTER_ENV_DIR: '' }, { SCOOTER_ENV_DIR: '   ' }]) {
+    const bridge = loadSettings('bridge', { env: { OWNER_NUMBER: '+91 98123 45678', ...extra } })
+    assert.equal(bridge.dataDir, '/data')
+    assert.equal(bridge.configDir, '/config')
+    const runner = loadSettings('runner', { env: { OPENROUTER_API_KEY: 'sk-or-v1-test', ...extra } })
+    assert.equal(runner.dataDir, '/data')
+    assert.equal(runner.configDir, '/config')
+    assert.deepEqual(loadFolders('runner', { env: { ...extra } }), { dataDir: '/data', configDir: '/config' })
+    assert.deepEqual(loadFolders('runner', { env: { DATA_DIR: '/srv/d', CONFIG_DIR: '/srv/c', ...extra } }), { dataDir: '/srv/d', configDir: '/srv/c' })
+  }
   assert.equal(read.mock.callCount(), 0)
+  read.mock.restore()
+
+  const notDir = path.join(makeTestDir(t), 'not-a-dir')
+  fs.writeFileSync(notDir, 'x')
+  assert.match(faults('runner', { SCOOTER_ENV_DIR: notDir, OPENROUTER_API_KEY: 'sk-or-v1-test' }).null, /runner\.env can't be read \(ENOTDIR\)/)
+  assert.match(faults('bridge', { SCOOTER_ENV_DIR: notDir, OWNER_NUMBER: '+91 98123 45678' }).null, /bridge\.env can't be read \(ENOTDIR\)/)
+  assert.throws(
+    () => loadFolders('runner', { env: { SCOOTER_ENV_DIR: notDir } }),
+    error => error instanceof SettingsError && error.problems.some(problem => /runner\.env can't be read \(ENOTDIR\)/.test(problem.message)),
+  )
 })
 
 test('settings: the examples\' defaults are the loader\'s defaults', () => {

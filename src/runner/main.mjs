@@ -78,8 +78,8 @@ export async function readyAgentFolder({ paths, agent, proc, log, clock }) {
 // - `openSandbox({ paths, settings, log, clock })`: opens the sandbox runs go through (`sandbox/`),
 //   checking what it needs.
 // - `clock`, `log`, `proc`: tests give their own.
-// - `restartWaits`: whether the runner keeps its own waits between starts, where its service
-//   manager doesn't wait (`restarts.mjs`). `scooter runner` says, by its environment.
+// - `restartWaits`: whether the runner keeps its own waits between starts (`restarts.mjs`).
+//   `scooter runner` turns them on unconditionally; unit tests leave them off by default.
 // - `runnerTz`: the release of the tz database the runner's own Node converts times with; tests
 //   give another.
 export async function openRunner({ settings, openSandbox, clock = systemClock, log = createLog({ component: 'runner', clock }), proc = createProc({ log, clock }), restartWaits = false, runnerTz = process.versions.tz }) {
